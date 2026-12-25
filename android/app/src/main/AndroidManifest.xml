@@ -6,8 +6,7 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:label="HM AI"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
             android:name=".MainActivity"
