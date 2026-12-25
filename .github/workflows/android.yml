@@ -31,17 +31,7 @@ jobs:
 
       - name: Accept Android SDK Licenses
         run: |
-          python3 - <<'PY'
-          import subprocess
-          p = subprocess.Popen(
-              ["sdkmanager", "--licenses"],
-              stdin=subprocess.PIPE,
-              text=True
-          )
-          p.communicate("y\n" * 100)
-          if p.returncode:
-              raise SystemExit(p.returncode)
-          PY
+          yes | sdkmanager --licenses || true
 
       - name: Install Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
