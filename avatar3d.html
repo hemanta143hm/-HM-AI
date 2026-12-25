@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HM AI - 3D Girl</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#020b09;color:#00ffad;
+ font-family:Arial;overflow:hidden;
+}
+#scene{width:100vw;height:100vh;display:block}
+.info{
+ position:fixed;top:15px;left:0;width:100%;
+ text-align:center;letter-spacing:3px;
+ text-shadow:0 0 12px #00ffad;
+ pointer-events:none;
+}
+</style>
+</head>
+<body>
+<div class="info">HM AI • 3D AVATAR</div>
+<div id="scene"></div>
+
+<script type="module">
+import * as THREE from
+'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+
+const container=document.getElementById('scene');
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x020b09);
+
+const camera=new THREE.PerspectiveCamera(
+ 35,innerWidth/innerHeight,.1,100
+);
+camera.position.set(0,1.1,7);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xbaffdf,0x10251e,2));
+
+const greenLight=new THREE.PointLight(0x00ffad,35,12);
+greenLight.position.set(-3,2,3);
+scene.add(greenLight);
+
+const frontLight=new THREE.DirectionalLight(0xffffff,2);
+frontLight.position.set(2,4,5);
+scene.add(frontLight);
+
+const girl=new THREE.Group();
+scene.add(girl);
+
+function material(color,roughness=.7){
+ return new THREE.MeshStandardMaterial({
+  color,roughness,metalness:0
+ });
+}
+
+function sphere(parent,name,pos,scale,mat){
+ const mesh=new THREE.Mesh(
+  new THREE.SphereGeometry(1,40,32),mat
+ );
+ mesh.name=name;
+ mesh.position.set(...pos);
+ mesh.scale.set(...scale);
+ parent.add(mesh);
+ return mesh;
+}
+
+const skin=material(0xe8b99e);
+const hair=material(0x100d12,.35);
+const jacket=material(0x101b19,.85);
+const jacketGreen=material(0x087b50);
+const white=material(0xffffff,.25);
+const iris=material(0x34251d,.2);
+const black=material(0x080808);
+const lips=material(0x9e4f58);
+
+const body=new THREE.Group();
+girl.add(body);
+
+// Jacket and shoulders
+sphere(body,'jacket',[0,-1.05,0],[1.35,1.15,.65],jacket);
+sphere(body,'left shoulder',[-.88,-.65,0],[.55,.65,.6],jacket);
+sphere(body,'right shoulder',[.88,-.65,0],[.55,.65,.6],jacket);
+
+// Jacket front detail
+const zip=new THREE.Mesh(
+ new THREE.BoxGeometry(.035,1.35,.025),
+ jacketGreen
+);
+zip.position.set(0,-1.05,.65);
+body.add(zip);
+
+// Neck
+sphere(body,'neck',[0,.05,0],[.35,.55,.35],skin);
+
+// Face
+const face=sphere(body,'face',[0,.95,.05],[.72,1,.58],skin);
+
+// Hair cap
+sphere(body,'hair cap',[0,1.65,-.02],[.78,.62,.64],hair);
+
+// Side hair
+for(let side of [-1,1]){
+ sphere(body,'side hair '+side,[side*.65,.95,-.02],
+  [.25,.95,.48],hair);
+}
+
+// Forehead hair strands
+for(let i=0;i<9;i++){
+ const x=-.52+i*.13;
+ const strand=sphere(body,'hair strand',[x,1.67,.48],
+  [.065,.34,.07],hair);
+ strand.rotation.z=(i-4)*-.08;
+}
+
+// Eyes
+const eyes=[];
+for(let x of [-.29,.29]){
+ sphere(body,'eye white',[x,1.12,.57],[.19,.12,.075],white);
+ const pupil=sphere(body,'iris',[x,1.12,.64],[.075,.09,.035],iris);
+ sphere(body,'pupil',[x,1.12,.67],[.035,.05,.02],black);
+ const lid=sphere(body,'eyelid',[x,1.12,.69],[.19,.012,.025],skin);
+ eyes.push({pupil,lid});
+}
+
+// Eyebrows
+for(let x of [-.29,.29]){
+ const brow=sphere(body,'eyebrow',[x,1.34,.59],[.21,.045,.055],hair);
+ brow.rotation.z=x>0?-.12:.12;
+}
+
+// Nose
+sphere(body,'nose',[0,.91,.64],[.105,.18,.13],skin);
+
+// Lips
+sphere(body,'upper lip',[0,.65,.60],[.17,.045,.045],lips);
+sphere(body,'lower lip',[0,.60,.60],[.15,.045,.045],lips);
+
+// Hair back
+sphere(body,'back hair',[0,1.05,-.43],[.78,1.15,.35],hair);
+
+// Ground glow ring
+const ring=new THREE.Mesh(
+ new THREE.TorusGeometry(1.85,.018,8,100),
+ new THREE.MeshBasicMaterial({color:0x00ffad})
+);
+ring.rotation.x=Math.PI/2;
+ring.position.y=-2.25;
+girl.add(ring);
+
+// Soft movement and blinking
+let blink=0;
+let nextBlink=2.5;
+const clock=new THREE.Clock();
+
+function animate(){
+ requestAnimationFrame(animate);
+ const t=clock.getElapsedTime();
+
+ girl.position.y=Math.sin(t*1.2)*.035;
+ girl.rotation.y=Math.sin(t*.35)*.08;
+
+ if(t>nextBlink){
+  blink=.16;
+  nextBlink=t+2.5+Math.random()*3;
+ }
+ if(blink>0){
+  eyes.forEach(e=>e.lid.scale.y=.12);
+  blink-=clock.getDelta();
+ }else{
+  eyes.forEach(e=>e.lid.scale.y=1);
+ }
+
+ renderer.render(scene,camera);
+}
+animate();
+
+addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>

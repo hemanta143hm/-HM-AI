@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+
+memory/
+__pycache__/
+*.pyc
+*.pyo
+
+*.backup
+*.backup-*
+*.bak
+.DS_Store
+models-test.json
