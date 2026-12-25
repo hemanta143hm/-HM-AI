@@ -267,7 +267,8 @@ class HMHandler(SimpleHTTPRequestHandler):
         origin = self.headers.get("Origin", "")
         allowed = (
             "http://127.0.0.1:8090",
-            "http://localhost:8090"
+            "http://localhost:8090",
+            "https://appassets.androidplatform.net"
         )
         if origin in allowed:
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -284,7 +285,8 @@ class HMHandler(SimpleHTTPRequestHandler):
         print("HM CORS REQUEST ORIGIN:", repr(origin))
         if origin not in (
             "http://127.0.0.1:8090",
-            "http://localhost:8090"
+            "http://localhost:8090",
+            "https://appassets.androidplatform.net"
         ):
             self.send_error(403)
             return
