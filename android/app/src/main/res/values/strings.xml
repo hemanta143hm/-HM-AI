@@ -1,0 +1,3 @@
+<resources>
+    <string name="hm_accessibility_description">Allows HM AI to inspect visible screen text and interact with selected visible controls when you request it.</string>
+</resources>

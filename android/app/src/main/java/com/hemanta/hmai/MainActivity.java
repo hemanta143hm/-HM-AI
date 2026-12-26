@@ -1,11 +1,26 @@
 package com.hemanta.hmai;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.Toast;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.webkit.WebChromeClient;
+import android.webkit.PermissionRequest;
 
 import androidx.webkit.WebViewAssetLoader;
 
@@ -14,13 +29,296 @@ public class MainActivity extends Activity {
     private WebView webView;
     private WebViewAssetLoader assetLoader;
 
+    private static final int PERMISSION_REQUEST = 101;
+    private static final int OVERLAY_REQUEST = 102;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        boolean setupDone = getSharedPreferences(
+            "hm_ai_settings", MODE_PRIVATE
+        ).getBoolean("permission_setup_done", false);
+
+        if (setupDone) {
+            openHM();
+        } else {
+            showPermissionSetup();
+        }
+    }
+
+    private boolean hasBasicPermissions() {
+        boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+
+        boolean camera = checkSelfPermission(Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED;
+
+        boolean notification = Build.VERSION.SDK_INT < 33 ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+
+        return mic && camera && notification;
+    }
+
+    private void showPermissionSetup() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setPadding(36, 50, 36, 50);
+
+        TextView title = new TextView(this);
+        title.setText("WELCOME TO HM AI");
+        title.setTextSize(27);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, 20);
+
+        TextView description = new TextView(this);
+        description.setText(
+            "Allow permissions for voice, camera and notifications. " +
+            "You can deny any permission and continue using other features."
+        );
+        description.setTextSize(16);
+        description.setGravity(Gravity.CENTER);
+        description.setPadding(0, 0, 0, 30);
+
+        Button allow = new Button(this);
+        allow.setText("ALLOW ALL PERMISSIONS");
+
+        Button accessibility = new Button(this);
+        accessibility.setText("ENABLE HM AI ACCESSIBILITY");
+        accessibility.setOnClickListener(v ->
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        );
+
+        Button skip = new Button(this);
+        skip.setText("CONTINUE WITHOUT ALLOWING");
+
+        layout.addView(title);
+        layout.addView(description);
+        layout.addView(allow);
+        layout.addView(accessibility);
+        layout.addView(skip);
+
+        setContentView(layout);
+
+        allow.setOnClickListener(v -> requestAllPermissions());
+        skip.setOnClickListener(v -> showOverlaySetup());
+    }
+
+    private void requestAllPermissions() {
+        java.util.ArrayList<String> permissions =
+                new java.util.ArrayList<>();
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            permissions.add(Manifest.permission.RECORD_AUDIO);
+        }
+
+        if (checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            permissions.add(Manifest.permission.CAMERA);
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            permissions.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+
+        if (permissions.isEmpty()) {
+            showOverlaySetup();
+        } else {
+            requestPermissions(
+                permissions.toArray(new String[0]),
+                PERMISSION_REQUEST
+            );
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode,
+            String[] permissions,
+            int[] grantResults) {
+
+        super.onRequestPermissionsResult(
+            requestCode, permissions, grantResults
+        );
+
+        if (requestCode == PERMISSION_REQUEST) {
+            showOverlaySetup();
+        }
+    }
+
+    private void showOverlaySetup() {
+        if (Build.VERSION.SDK_INT >= 23 &&
+                !Settings.canDrawOverlays(this)) {
+
+            new AlertDialog.Builder(this)
+                .setTitle("Floating HM AI Avatar")
+                .setMessage(
+                    "Allow display over other apps if you want " +
+                    "the floating HM AI avatar. This permission is optional."
+                )
+                .setPositiveButton("OPEN SETTINGS", (dialog, which) -> {
+                    Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    startActivityForResult(intent, OVERLAY_REQUEST);
+                })
+                .setNegativeButton("NOT NOW",
+                    (dialog, which) -> openHM())
+                .show();
+
+        } else {
+            openHM();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(
+            int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == OVERLAY_REQUEST) {
+            openHM();
+        }
+    }
+
+    private void openHM() {
+        getSharedPreferences("hm_ai_settings", MODE_PRIVATE)
+            .edit()
+            .putBoolean("permission_setup_done", true)
+            .apply();
+
+        String savedKey = "";
+
+        try {
+            savedKey = HMKeyStore.get(this);
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Secure storage error: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+        }
+
+        if (savedKey == null || savedKey.trim().isEmpty()) {
+            showApiKeyDialog();
+        } else {
+            startBackendAndWait();
+        }
+    }
+
+    private void showApiKeyDialog() {
+        EditText input = new EditText(this);
+        input.setHint("Enter Gemini API key");
+        input.setSingleLine(true);
+        input.setInputType(129);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Connect HM AI")
+            .setMessage("Enter your Gemini API key. It will be stored encrypted on this device.")
+            .setView(input)
+            .setCancelable(false)
+            .setPositiveButton("SAVE AND START", (dialog, which) -> {
+                String key = input.getText().toString().trim();
+
+                try {
+                    HMKeyStore.save(this, key);
+                    startBackendAndWait();
+                } catch (Exception e) {
+                    Toast.makeText(this,
+                        "Key save failed: " + e.getMessage(),
+                        Toast.LENGTH_LONG).show();
+                    showApiKeyDialog();
+                }
+            })
+            .setNegativeButton("USE OFFLINE MODE", (dialog, which) -> {
+                loadHMInterface();
+            })
+            .show();
+    }
+
+    private void startBackendAndWait() {
+        TextView loading = new TextView(this);
+        loading.setText("HM AI is starting its internal backend...");
+        loading.setTextSize(18);
+        loading.setGravity(Gravity.CENTER);
+        setContentView(loading);
+
+        try {
+            Intent serviceIntent = new Intent(this, HMBackendService.class);
+
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(serviceIntent);
+            } else {
+                startService(serviceIntent);
+            }
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Backend service could not start: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+            loadHMInterface();
+            return;
+        }
+
+        new Thread(() -> {
+            boolean ready = false;
+
+            for (int i = 0; i < 30; i++) {
+                try {
+                    java.net.HttpURLConnection connection =
+                        (java.net.HttpURLConnection)
+                        new java.net.URL("http://127.0.0.1:8081/health")
+                            .openConnection();
+
+                    connection.setConnectTimeout(1000);
+                    connection.setReadTimeout(1000);
+                    connection.setRequestMethod("GET");
+
+                    int status = connection.getResponseCode();
+                    connection.disconnect();
+
+                    if (status == 200) {
+                        ready = true;
+                        break;
+                    }
+                } catch (Exception ignored) {
+                }
+
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+
+            final boolean backendReady = ready;
+
+            runOnUiThread(() -> {
+                if (backendReady) {
+                    Toast.makeText(this,
+                        "HM AI backend connected",
+                        Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this,
+                        "Backend not responding. Check app logs.",
+                        Toast.LENGTH_LONG).show();
+                }
+
+                loadHMInterface();
+            });
+        }).start();
+    }
+
+    private void loadHMInterface() {
         assetLoader = new WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/",
-                new WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler(
+                "/assets/",
+                new WebViewAssetLoader.AssetsPathHandler(this)
+            )
             .build();
 
         webView = new WebView(this);
@@ -37,16 +335,44 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(
-                WebView view,
-                android.webkit.WebResourceRequest request
-            ) {
+                    WebView view,
+                    android.webkit.WebResourceRequest request) {
                 return assetLoader.shouldInterceptRequest(
                     request.getUrl()
                 );
             }
         });
 
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    boolean allowed = true;
+
+                    for (String resource : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                .equals(resource)) {
+                            allowed &= checkSelfPermission(
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED;
+                        } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                                .equals(resource)) {
+                            allowed &= checkSelfPermission(
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED;
+                        } else {
+                            allowed = false;
+                        }
+                    }
+
+                    if (allowed) {
+                        request.grant(request.getResources());
+                    } else {
+                        request.deny();
+                    }
+                });
+            }
+        });
 
         setContentView(webView);
         webView.loadUrl(
