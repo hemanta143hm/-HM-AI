@@ -73,11 +73,6 @@ public class HMBackendService extends Service {
             try {
                 String apiKey = HMKeyStore.get(this);
 
-                if (apiKey == null || apiKey.trim().isEmpty()) {
-                    stopSelf(startId);
-                    return;
-                }
-
                 if (!Python.isStarted()) {
                     Python.start(new AndroidPlatform(this));
                 }

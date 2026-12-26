@@ -1178,21 +1178,30 @@ function setVoiceStatus(t){
 }
 /* HM_VOICE_V2 */
 function speak(text){
+ const clean = String(text || '').replace(/[*_#`]/g,'').trim();
+ if(!clean)return;
+
+ const isHindi = /[\u0900-\u097F]/.test(clean) ||
+   /\b(hai|hain|kya|kaise|aap|main|mera|nahi|ji|dhanyavaad|namaste)\b/i.test(clean);
+
+ if(window.HMNativeVoice && window.HMNativeVoice.isReady()){
+  speaking = true;
+  document.getElementById('core').classList.add('talking');
+  setVoiceStatus('ANDROID VOICE SPEAKING');
+  window.HMNativeVoice.speak(clean, isHindi ? 'hi-IN' : 'en-IN');
+  return;
+ }
+
  if(!('speechSynthesis' in window)){
   setVoiceStatus('VOICE NOT SUPPORTED');
   return;
  }
-
- const clean = String(text || '').replace(/[*_#`]/g,'').trim();
- if(!clean)return;
 
  speechSynthesis.cancel();
 
  const utterance = new SpeechSynthesisUtterance(clean);
  const voices = speechSynthesis.getVoices();
 
- const isHindi = /[\u0900-\u097F]/.test(clean) ||
-   /\b(hai|hain|kya|kaise|aap|main|mera|nahi|ji|dhanyavaad|namaste)\b/i.test(clean);
 
  const preferred = isHindi
    ? voices.find(v => /^hi(-|_)/i.test(v.lang))
@@ -1234,10 +1243,105 @@ function speak(text){
  speechSynthesis.speak(utterance);
 }
 
+// HM_SUBMISSION_CONFIRMATION_V1
+let hmPendingSubmission = null;
+
+async function hmPrepareSubmission(app, recipient, text, submitLabel = "Send") {
+ const response = await fetch(HM_DEVICE_API + "/submission/prepare", {
+  method: "POST",
+  headers: {"Content-Type":"application/json"},
+  body: JSON.stringify({
+   app, recipient, text, submit_label: submitLabel
+  })
+ });
+ const data = await response.json();
+
+ if (!response.ok || !data.success) {
+  throw new Error(data.reply || "Message prepare nahi hua.");
+ }
+
+ hmPendingSubmission = {
+  token: data.token,
+  app: data.app,
+  recipient: data.recipient,
+  text: data.text,
+  submit_label: data.submit_label
+ };
+
+ document.getElementById("response").textContent = data.reply;
+ speak(data.reply);
+ return data;
+}
+
+async function hmResolveSubmission(approved) {
+ if (!hmPendingSubmission) return;
+
+ const pending = hmPendingSubmission;
+
+ try {
+  if (!approved) {
+   const response = await fetch(HM_DEVICE_API + "/submission/cancel", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({})
+   });
+   const data = await response.json();
+   hmPendingSubmission = null;
+   document.getElementById("response").textContent =
+    data.reply || "Message cancel kar diya.";
+   speak(data.reply || "Message cancel kar diya.");
+   return;
+  }
+
+  const response = await fetch(HM_DEVICE_API + "/submission/confirm", {
+   method: "POST",
+   headers: {"Content-Type":"application/json"},
+   body: JSON.stringify({
+    token: pending.token,
+    confirm: true
+   })
+  });
+
+  const data = await response.json();
+  hmPendingSubmission = null;
+
+  document.getElementById("response").textContent =
+   data.reply || "Submission result unavailable.";
+  speak(data.reply || "Submission result unavailable.");
+
+ } catch (error) {
+  hmPendingSubmission = null;
+  document.getElementById("response").textContent =
+   "Confirmation error: " + error.message;
+  speak("Confirmation mein error aa gaya. Message send nahi kiya.");
+ }
+}
+
+function hmHandleSubmissionAnswer(text) {
+ const answer = text.toLowerCase().trim();
+
+ if (/^(haan|ha|yes|send karo|bhej do|kar do|post karo|confirm)$/.test(answer)) {
+  hmResolveSubmission(true);
+  return true;
+ }
+
+ if (/^(nahi|nahin|no|cancel|stop|mat bhejo|mat karo)$/.test(answer)) {
+  hmResolveSubmission(false);
+  return true;
+ }
+
+ return false;
+}
+
 async function send(){
  let input=document.getElementById('cmd');
  let v=input.value.trim();
  if(!v)return;
+
+ if(hmPendingSubmission && hmHandleSubmissionAnswer(v)){
+  input.value='';
+  return;
+ }
 
  let out=document.getElementById('response');
  out.textContent='HM AI IS THINKING...';
@@ -1259,6 +1363,22 @@ async function send(){
   speak('Backend connection mein problem aa rahi hai.');
  }
 }
+
+
+window.hmNativeSpeechDone = function(){
+ speaking = false;
+ document.getElementById('core').classList.remove('talking');
+ setVoiceStatus(voiceEnabled ? 'LISTENING FOR HM AI' : 'VOICE STANDBY');
+ if(voiceEnabled && !recognition && document.visibilityState === 'visible'){
+  setTimeout(startRecognition, 700);
+ }
+};
+
+window.hmNativeSpeechError = function(){
+ speaking = false;
+ document.getElementById('core').classList.remove('talking');
+ setVoiceStatus('ANDROID VOICE ERROR');
+};
 
 function startRecognition(){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -1283,6 +1403,11 @@ function startRecognition(){
   let lower=transcript.toLowerCase();
 
   if(speaking)return;
+
+  // Pending Send/Post confirmation can be answered without wake word.
+  if(hmPendingSubmission && hmHandleSubmissionAnswer(lower)){
+   return;
+  }
 
   if(!waitingForCommand){
    if(lower.includes('hm ai')||lower.includes('hey hm')||lower.includes('ए एच एम')||lower.includes('एच एम')){
@@ -1570,7 +1695,7 @@ async function hmDeviceAction(action, value, extra = {}) {
     hmDeviceStatus(action.toUpperCase() + ' SUCCESS');
     if (action === 'clipboard_read') {
       document.getElementById('hmClipboardOutput').textContent =
-        data.output || '(Clipboard empty)';
+        data.reply || '(Clipboard empty)';
     }
     return data;
   } catch (e) {

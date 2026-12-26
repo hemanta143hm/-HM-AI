@@ -39,6 +39,12 @@ public class HMAccessibilityService extends AccessibilityService {
         super.onDestroy();
     }
 
+    public String getActivePackageName() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || root.getPackageName() == null) return "";
+        return root.getPackageName().toString();
+    }
+
     public String getVisibleText() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
 
@@ -47,6 +53,10 @@ public class HMAccessibilityService extends AccessibilityService {
         }
 
         StringBuilder output = new StringBuilder();
+        output.append("ACTIVE_PACKAGE: ")
+              .append(root.getPackageName() == null ? "" : root.getPackageName())
+              .append('\n');
+
         collectText(root, output, 0, new int[]{0});
         return output.toString();
     }
@@ -81,6 +91,135 @@ public class HMAccessibilityService extends AccessibilityService {
         }
     }
 
+    public String getScreenControls() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return "No active screen.";
+
+        StringBuilder output = new StringBuilder();
+        collectControls(root, output, 0, new int[]{0});
+        return output.toString();
+    }
+
+    private void collectControls(
+            AccessibilityNodeInfo node,
+            StringBuilder output,
+            int depth,
+            int[] count) {
+
+        if (node == null || depth > 25 || count[0] >= 150) return;
+
+        count[0]++;
+
+        CharSequence text = node.getText();
+        CharSequence desc = node.getContentDescription();
+
+        if (node.isClickable() || node.isEditable() || node.isFocusable()) {
+            output.append("text=")
+                .append(text == null ? "" : text)
+                .append(" | description=")
+                .append(desc == null ? "" : desc)
+                .append(" | clickable=").append(node.isClickable())
+                .append(" | editable=").append(node.isEditable())
+                .append(" | focused=").append(node.isFocused())
+                .append(" | class=").append(node.getClassName())
+                .append('\\n');
+        }
+
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectControls(node.getChild(i), output, depth + 1, count);
+        }
+    }
+
+
+    public boolean setTextInUniqueEditable(String text) {
+        if (text == null || text.isEmpty()) return false;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+
+        AccessibilityNodeInfo[] target = new AccessibilityNodeInfo[1];
+        int[] count = new int[]{0};
+        findEditableFields(root, 0, target, count);
+
+        if (count[0] != 1 || target[0] == null) return false;
+
+        AccessibilityNodeInfo field = target[0];
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+
+        android.os.Bundle args = new android.os.Bundle();
+        args.putCharSequence(
+            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+            text
+        );
+
+        boolean changed = field.performAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT, args
+        );
+
+        CharSequence actual = field.getText();
+        return changed && actual != null && text.contentEquals(actual);
+    }
+
+    private void findEditableFields(
+            AccessibilityNodeInfo node,
+            int depth,
+            AccessibilityNodeInfo[] target,
+            int[] count) {
+
+        if (node == null || depth > 25 || count[0] > 10) return;
+
+        if (node.isEditable() && node.isEnabled()) {
+            count[0]++;
+            target[0] = node;
+        }
+
+        for (int i = 0; i < node.getChildCount(); i++) {
+            findEditableFields(node.getChild(i), depth + 1, target, count);
+        }
+    }
+
+    public boolean focusedFieldContains(String expected) {
+        if (expected == null) return false;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+
+        AccessibilityNodeInfo focused = root.findFocus(
+            AccessibilityNodeInfo.FOCUS_INPUT
+        );
+
+        if (focused == null || !focused.isEditable()) return false;
+
+        CharSequence actual = focused.getText();
+        return actual != null && expected.contentEquals(actual);
+    }
+
+    public boolean setText(String text) {
+        if (text == null || text.isEmpty()) return false;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+
+        AccessibilityNodeInfo focused = root.findFocus(
+            AccessibilityNodeInfo.FOCUS_INPUT
+        );
+
+        if (focused == null || !focused.isEditable() || !focused.isEnabled()) {
+            return false;
+        }
+
+        android.os.Bundle args = new android.os.Bundle();
+        args.putCharSequence(
+            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+            text
+        );
+
+        return focused.performAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT, args
+        );
+    }
+
     public boolean clickText(String target) {
         if (target == null || target.trim().isEmpty()) {
             return false;
@@ -92,7 +231,48 @@ public class HMAccessibilityService extends AccessibilityService {
             return false;
         }
 
-        return findAndClick(root, target.trim().toLowerCase(Locale.ROOT), 0);
+        String normalized = target.trim().toLowerCase(Locale.ROOT);
+        int matches = countExactMatches(root, normalized, 0, new int[]{0});
+
+        if (matches != 1) {
+            android.util.Log.w(
+                "HMAccessibility",
+                "Click blocked: expected one exact match, found " + matches
+            );
+            return false;
+        }
+
+        return findAndClick(root, normalized, 0);
+    }
+
+    private int countExactMatches(
+            AccessibilityNodeInfo node,
+            String target,
+            int depth,
+            int[] count) {
+
+        if (node == null || depth > 25 || count[0] >= 150) return 0;
+
+        int matches = 0;
+        CharSequence text = node.getText();
+        CharSequence description = node.getContentDescription();
+
+        String visible = text == null ? "" :
+            text.toString().toLowerCase(Locale.ROOT);
+        String contentDescription = description == null ? "" :
+            description.toString().toLowerCase(Locale.ROOT);
+
+        if (visible.equals(target) || contentDescription.equals(target)) {
+            matches++;
+        }
+
+        count[0]++;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            matches += countExactMatches(
+                node.getChild(i), target, depth + 1, count
+            );
+        }
+        return matches;
     }
 
     private boolean findAndClick(
@@ -135,4 +315,93 @@ public class HMAccessibilityService extends AccessibilityService {
 
         return false;
     }
+
+
+    public boolean swipeScreen(String direction) {
+        android.util.DisplayMetrics metrics =
+            getResources().getDisplayMetrics();
+
+        float width = metrics.widthPixels;
+        float height = metrics.heightPixels;
+        float x1 = width / 2f;
+        float y1 = height / 2f;
+        float x2 = x1;
+        float y2 = y1;
+
+        switch (direction.toLowerCase(Locale.ROOT)) {
+            case "left":
+                x1 = width * 0.80f;
+                x2 = width * 0.20f;
+                break;
+            case "right":
+                x1 = width * 0.20f;
+                x2 = width * 0.80f;
+                break;
+            case "up":
+                y1 = height * 0.80f;
+                y2 = height * 0.20f;
+                break;
+            case "down":
+                y1 = height * 0.20f;
+                y2 = height * 0.80f;
+                break;
+            default:
+                return false;
+        }
+
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x1, y1);
+        path.lineTo(x2, y2);
+
+        android.accessibilityservice.GestureDescription gesture =
+            new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(
+                        path, 0, 350
+                    )
+                )
+                .build();
+
+        return dispatchGesture(gesture, null, null);
+    }
+
+    public boolean performBack() {
+        return performGlobalAction(GLOBAL_ACTION_BACK);
+    }
+
+    public boolean performHome() {
+        return performGlobalAction(GLOBAL_ACTION_HOME);
+    }
+
+    public boolean scrollScreen(boolean forward) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+
+        return scrollNode(root, forward, 0);
+    }
+
+    private boolean scrollNode(
+            AccessibilityNodeInfo node,
+            boolean forward,
+            int depth) {
+
+        if (node == null || depth > 25) return false;
+
+        if (node.isScrollable() && node.isEnabled()) {
+            int action = forward
+                ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+
+            if (node.performAction(action)) return true;
+        }
+
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (scrollNode(node.getChild(i), forward, depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
 }

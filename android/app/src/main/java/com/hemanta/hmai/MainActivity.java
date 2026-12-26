@@ -2,6 +2,10 @@ package com.hemanta.hmai;
 
 import android.Manifest;
 import android.app.Activity;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.webkit.JavascriptInterface;
+import java.util.Locale;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -28,6 +32,8 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private WebViewAssetLoader assetLoader;
+private TextToSpeech hmTts;
+private volatile boolean hmTtsReady = false;
 
     private static final int PERMISSION_REQUEST = 101;
     private static final int OVERLAY_REQUEST = 102;
@@ -35,6 +41,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        initializeNativeVoice();
 
         boolean setupDone = getSharedPreferences(
             "hm_ai_settings", MODE_PRIVATE
@@ -235,7 +242,7 @@ public class MainActivity extends Activity {
                 }
             })
             .setNegativeButton("USE OFFLINE MODE", (dialog, which) -> {
-                loadHMInterface();
+                startBackendAndWait();
             })
             .show();
     }
@@ -313,6 +320,83 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+
+    private void initializeNativeVoice() {
+        hmTts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                hmTtsReady = true;
+                hmTts.setLanguage(Locale.forLanguageTag("hi-IN"));
+
+                hmTts.setOnUtteranceProgressListener(
+                    new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String id) {}
+
+                        @Override
+                        public void onDone(String id) {
+                            runOnUiThread(() -> {
+                                if (webView != null) {
+                                    webView.evaluateJavascript(
+                                        "if(window.hmNativeSpeechDone)"
+                                        + "window.hmNativeSpeechDone();",
+                                        null
+                                    );
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onError(String id) {
+                            runOnUiThread(() -> {
+                                if (webView != null) {
+                                    webView.evaluateJavascript(
+                                        "if(window.hmNativeSpeechError)"
+                                        + "window.hmNativeSpeechError();",
+                                        null
+                                    );
+                                }
+                            });
+                        }
+                    }
+                );
+            }
+        });
+    }
+
+    private class HMVoiceBridge {
+        @JavascriptInterface
+        public void speak(String text, String language) {
+            runOnUiThread(() -> {
+                if (hmTts == null || !hmTtsReady || text == null) {
+                    return;
+                }
+
+                Locale locale = Locale.forLanguageTag(
+                    language == null ? "hi-IN" : language
+                );
+
+                int result = hmTts.setLanguage(locale);
+
+                if (result == TextToSpeech.LANG_MISSING_DATA ||
+                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    hmTts.setLanguage(Locale.US);
+                }
+
+                hmTts.speak(
+                    text,
+                    TextToSpeech.QUEUE_FLUSH,
+                    null,
+                    "HM_AI_REPLY"
+                );
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isReady() {
+            return hmTtsReady;
+        }
+    }
+
     private void loadHMInterface() {
         assetLoader = new WebViewAssetLoader.Builder()
             .addPathHandler(
@@ -322,6 +406,7 @@ public class MainActivity extends Activity {
             .build();
 
         webView = new WebView(this);
+        webView.addJavascriptInterface(new HMVoiceBridge(), "HMNativeVoice");
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -378,6 +463,16 @@ public class MainActivity extends Activity {
         webView.loadUrl(
             "https://appassets.androidplatform.net/assets/index.html"
         );
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (hmTts != null) {
+            hmTts.stop();
+            hmTts.shutdown();
+            hmTts = null;
+        }
+        super.onDestroy();
     }
 
     @Override

@@ -8,6 +8,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
@@ -39,27 +40,43 @@ public class HMDeviceBridge {
     public String deviceStatus() {
         try {
             JSONObject output = new JSONObject();
+            BatteryManager battery = (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
+            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
 
-            BatteryManager battery =
-                (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
+            int percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            Intent batteryIntent = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
 
-            AudioManager audio =
-                (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            JSONObject batteryInfo = new JSONObject();
+            batteryInfo.put("percentage", percent);
 
-            output.put("battery",
-                battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
+            if (batteryIntent != null) {
+                int status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                int plugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+                int temp = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
 
-            output.put("volume_music",
-                audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+                batteryInfo.put("status",
+                    status == BatteryManager.BATTERY_STATUS_CHARGING ? "Charging" :
+                    status == BatteryManager.BATTERY_STATUS_FULL ? "Full" : "Not charging");
+                batteryInfo.put("plugged", plugged == 0 ? "No" : "Yes");
+                batteryInfo.put("temperature", temp < 0 ? "N/A" : (temp / 10.0) + " C");
+            }
 
-            output.put("volume_max",
-                audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            output.put("battery", batteryInfo);
 
+            org.json.JSONArray volumes = new org.json.JSONArray();
+            JSONObject music = new JSONObject();
+            music.put("stream", "music");
+            music.put("volume", audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+            music.put("max", audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            volumes.put(music);
+
+            output.put("volume", volumes);
+            output.put("brightness", Settings.System.getInt(
+                context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128));
             output.put("assistant", "HM AI");
             output.put("success", true);
 
             return output.toString();
-
         } catch (Exception e) {
             return result(false, "Device status error: " + e.getMessage());
         }
@@ -146,10 +163,29 @@ public class HMDeviceBridge {
                 }
 
                 case "brightness": {
-                    Intent intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(intent);
-                    return result(true, "Display settings opened. Adjust brightness there.");
+                    if (!Settings.System.canWrite(context)) {
+                        Intent permissionIntent = new Intent(
+                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            android.net.Uri.parse("package:" + context.getPackageName())
+                        );
+                        permissionIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(permissionIntent);
+                        return result(false,
+                            "HM AI ko Modify system settings permission do, phir brightness command dobara bolo.");
+                    }
+
+                    int level = Integer.parseInt(value);
+                    level = Math.max(1, Math.min(255, level));
+
+                    boolean changed = Settings.System.putInt(
+                        context.getContentResolver(),
+                        Settings.System.SCREEN_BRIGHTNESS,
+                        level
+                    );
+
+                    return result(changed,
+                        changed ? "Screen brightness " + level + " / 255 set ho gayi."
+                                : "Brightness update nahi ho payi.");
                 }
 
                 case "wifi": {
@@ -252,8 +288,86 @@ public class HMDeviceBridge {
 
                     JSONObject output = new JSONObject();
                     output.put("success", true);
+                    output.put("package", service.getActivePackageName());
                     output.put("reply", service.getVisibleText());
                     return output.toString();
+                }
+
+                case "screen_controls": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false,
+                            "Accessibility permission enable karo.");
+                    }
+
+                    JSONObject output = new JSONObject();
+                    output.put("success", true);
+                    output.put("package", service.getActivePackageName());
+                    output.put("controls", service.getScreenControls());
+                    return output.toString();
+                }
+
+
+                case "set_text_unique": {
+                    if (!data.optBoolean("confirm", false)) {
+                        return result(false, "Explicit permission required.");
+                    }
+
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+
+                    boolean done = service.setTextInUniqueEditable(
+                        data.optString("text", "")
+                    );
+
+                    return result(done,
+                        done ? "Unique editable field updated and verified."
+                             : "Unique editable field nahi mila. Action stopped.");
+                }
+
+                case "verify_focused_text": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+
+                    boolean matches = service.focusedFieldContains(
+                        data.optString("text", "")
+                    );
+
+                    return result(matches,
+                        matches ? "Focused text verified."
+                                : "Focused text mismatch.");
+                }
+
+                case "set_text": {
+                    if (!data.optBoolean("confirm", false)) {
+                        return result(false,
+                            "Text entry requires explicit user confirmation.");
+                    }
+
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false,
+                            "Accessibility permission enable karo.");
+                    }
+
+                    String text = data.optString("text", "");
+                    boolean typed = service.setText(text);
+
+                    return result(typed,
+                        typed ? "Text entered in the focused field."
+                              : "Editable text field nahi mila ya text enter nahi hua.");
                 }
 
                 case "click_text": {
@@ -278,18 +392,126 @@ public class HMDeviceBridge {
                                 : "Matching clickable control nahi mila.");
                 }
 
-                case "open_app": {
-                    String packageName = data.optString("package", "").trim();
+                case "swipe": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
 
-                    if (packageName.isEmpty()) {
-                        return result(false, "App package name missing.");
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
                     }
 
-                    Intent launch =
-                        context.getPackageManager().getLaunchIntentForPackage(packageName);
+                    String direction = data.optString("direction", "");
+                    boolean done = service.swipeScreen(direction);
+
+                    return result(done,
+                        done ? "Swipe gesture dispatched."
+                             : "Swipe gesture failed.");
+                }
+
+                case "navigate_back": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+
+                    boolean done = service.performBack();
+                    return result(done, done ? "Back action completed."
+                                             : "Back action failed.");
+                }
+
+                case "navigate_home": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+
+                    boolean done = service.performHome();
+                    return result(done, done ? "Home action completed."
+                                             : "Home action failed.");
+                }
+
+                case "scroll": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+
+                    String direction = data.optString("direction", "down");
+                    boolean forward = direction.equalsIgnoreCase("down");
+
+                    boolean done = service.scrollScreen(forward);
+                    return result(done, done ? "Screen scrolled."
+                                             : "Scrollable area nahi mila.");
+                }
+
+                case "open_app": {
+                    String packageName = data.optString("package", "").trim();
+                    String appName = data.optString("app_name", "").trim();
+
+                    Intent launch = null;
+
+                    if (!packageName.isEmpty()) {
+                        launch = context.getPackageManager()
+                            .getLaunchIntentForPackage(packageName);
+                    } else if (!appName.isEmpty()) {
+                        Intent query = new Intent(Intent.ACTION_MAIN);
+                        query.addCategory(Intent.CATEGORY_LAUNCHER);
+
+                        java.util.List<android.content.pm.ResolveInfo> apps =
+                            context.getPackageManager().queryIntentActivities(query, 0);
+
+                        String wanted = appName.toLowerCase(java.util.Locale.ROOT);
+                        android.content.pm.ResolveInfo exact = null;
+                        java.util.List<android.content.pm.ResolveInfo> matches =
+                            new java.util.ArrayList<>();
+
+                        for (android.content.pm.ResolveInfo info : apps) {
+                            String label = info.loadLabel(
+                                context.getPackageManager()
+                            ).toString().toLowerCase(java.util.Locale.ROOT);
+
+                            if (label.equals(wanted)) {
+                                exact = info;
+                                break;
+                            }
+
+                            if (label.contains(wanted)) {
+                                matches.add(info);
+                            }
+                        }
+
+                        android.content.pm.ResolveInfo chosen = exact;
+
+                        if (chosen == null && matches.size() == 1) {
+                            chosen = matches.get(0);
+                        }
+
+                        if (chosen == null) {
+                            return result(false, matches.size() > 1
+                                ? "Is naam ke multiple apps mile. Exact app name bolo."
+                                : "Installed app nahi mila: " + appName);
+                        }
+
+                        android.content.pm.ActivityInfo activity =
+                            chosen.activityInfo;
+
+                        launch = new Intent(Intent.ACTION_MAIN);
+                        launch.addCategory(Intent.CATEGORY_LAUNCHER);
+                        launch.setClassName(
+                            activity.packageName,
+                            activity.name
+                        );
+                    }
 
                     if (launch == null) {
-                        return result(false, "App is not installed or cannot be opened.");
+                        return result(false,
+                            "App installed nahi hai ya launch nahi ho sakta.");
                     }
 
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
