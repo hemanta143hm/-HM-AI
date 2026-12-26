@@ -1184,10 +1184,11 @@ function speak(text){
  const isHindi = /[\u0900-\u097F]/.test(clean) ||
    /\b(hai|hain|kya|kaise|aap|main|mera|nahi|ji|dhanyavaad|namaste)\b/i.test(clean);
 
- if(window.HMNativeVoice && window.HMNativeVoice.isReady()){
+ if(window.HMNativeVoice &&
+    typeof window.HMNativeVoice.speak === 'function'){
   speaking = true;
   document.getElementById('core').classList.add('talking');
-  setVoiceStatus('ANDROID VOICE SPEAKING');
+  setVoiceStatus('ANDROID VOICE QUEUED');
   window.HMNativeVoice.speak(clean, isHindi ? 'hi-IN' : 'en-IN');
   return;
  }
@@ -1409,24 +1410,30 @@ function startRecognition(){
    return;
   }
 
-  if(!waitingForCommand){
-   if(lower.includes('hm ai')||lower.includes('hey hm')||lower.includes('ए एच एम')||lower.includes('एच एम')){
-    let command=transcript.replace(/hey\s*hm\s*ai|hm\s*ai|hey\s*hm/ig,'').trim();
-    waitingForCommand=true;
-    if(command){
-     document.getElementById('cmd').value=command;
-     waitingForCommand=false;
-     send();
-    }else{
-     document.getElementById('response').textContent='JI, BOLIYE. MAIN SUN RAHA HOON.';
-     speak('Ji, boliye. Main sun raha hoon.');
-    }
-   }
-  }else{
-   waitingForCommand=false;
-   document.getElementById('cmd').value=transcript;
-   send();
+  let command = transcript;
+
+  const wakePattern = /^\s*(?:(?:hey|hello)\s*)?hm\s*ai\b[\s,:-]*/i;
+  const hindiWakePattern = /^\s*(?:ए\s*एच\s*एम|एच\s*एम)\b[\s,:-]*/i;
+
+  if (waitingForCommand) {
+   waitingForCommand = false;
+  } else if (wakePattern.test(command)) {
+   command = command.replace(wakePattern, '').trim();
+  } else if (hindiWakePattern.test(command)) {
+   command = command.replace(hindiWakePattern, '').trim();
   }
+
+  if (!command) {
+   waitingForCommand = true;
+   document.getElementById('response').textContent =
+    'JI, BOLIYE. MAIN SUN RAHA HOON.';
+   speak('Ji, boliye. Main sun raha hoon.');
+   return;
+  }
+
+  waitingForCommand = false;
+  document.getElementById('cmd').value = command;
+  send();
  };
  recognition.onerror=e=>{
   setVoiceStatus('MIC ERROR: '+e.error);

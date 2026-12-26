@@ -34,6 +34,8 @@ public class MainActivity extends Activity {
     private WebViewAssetLoader assetLoader;
 private TextToSpeech hmTts;
 private volatile boolean hmTtsReady = false;
+private volatile String hmPendingSpeech;
+private volatile String hmPendingLanguage;
 
     private static final int PERMISSION_REQUEST = 101;
     private static final int OVERLAY_REQUEST = 102;
@@ -324,8 +326,17 @@ private volatile boolean hmTtsReady = false;
     private void initializeNativeVoice() {
         hmTts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                hmTtsReady = true;
                 hmTts.setLanguage(Locale.forLanguageTag("hi-IN"));
+                hmTtsReady = true;
+
+                String queued = hmPendingSpeech;
+                String queuedLanguage = hmPendingLanguage;
+                hmPendingSpeech = null;
+                hmPendingLanguage = null;
+
+                if (queued != null) {
+                    speakNativeNow(queued, queuedLanguage);
+                }
 
                 hmTts.setOnUtteranceProgressListener(
                     new UtteranceProgressListener() {
@@ -363,31 +374,54 @@ private volatile boolean hmTtsReady = false;
         });
     }
 
+    private void speakNativeNow(String text, String language) {
+        if (hmTts == null || !hmTtsReady || text == null) return;
+
+        Locale locale = Locale.forLanguageTag(
+            language == null ? "hi-IN" : language
+        );
+
+        int result = hmTts.setLanguage(locale);
+
+        if (result == TextToSpeech.LANG_MISSING_DATA ||
+            result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            result = hmTts.setLanguage(Locale.US);
+        }
+
+        if (result == TextToSpeech.LANG_MISSING_DATA ||
+            result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "if(window.hmNativeSpeechError)window.hmNativeSpeechError();",
+                        null
+                    );
+                }
+            });
+            return;
+        }
+
+        hmTts.speak(
+            text,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "HM_AI_REPLY"
+        );
+    }
+
     private class HMVoiceBridge {
         @JavascriptInterface
         public void speak(String text, String language) {
+            if (text == null || text.trim().isEmpty()) return;
+
             runOnUiThread(() -> {
-                if (hmTts == null || !hmTtsReady || text == null) {
+                if (!hmTtsReady || hmTts == null) {
+                    hmPendingSpeech = text;
+                    hmPendingLanguage = language;
                     return;
                 }
 
-                Locale locale = Locale.forLanguageTag(
-                    language == null ? "hi-IN" : language
-                );
-
-                int result = hmTts.setLanguage(locale);
-
-                if (result == TextToSpeech.LANG_MISSING_DATA ||
-                    result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    hmTts.setLanguage(Locale.US);
-                }
-
-                hmTts.speak(
-                    text,
-                    TextToSpeech.QUEUE_FLUSH,
-                    null,
-                    "HM_AI_REPLY"
-                );
+                speakNativeNow(text, language);
             });
         }
 

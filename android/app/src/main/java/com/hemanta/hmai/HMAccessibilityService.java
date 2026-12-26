@@ -19,11 +19,45 @@ public class HMAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         instance = this;
         android.util.Log.i("HMAccessibility", "Accessibility connected");
+        String activePackage = getActivePackageName();
+        if (activePackage != null && !activePackage.isEmpty()) {
+            updateFloatingAvatar(activePackage);
+        }
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Screen changes are received here. No screen content is uploaded.
+        if (event == null ||
+                event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+
+        CharSequence packageName = event.getPackageName();
+        if (packageName == null) return;
+
+        updateFloatingAvatar(packageName.toString());
+    }
+
+    private void updateFloatingAvatar(String packageName) {
+        try {
+            android.content.Intent intent =
+                new android.content.Intent(this, HMFloatingService.class);
+
+            intent.setAction(HMFloatingService.ACTION_UPDATE);
+            intent.putExtra(HMFloatingService.EXTRA_PACKAGE, packageName);
+
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Exception e) {
+            android.util.Log.e(
+                "HMAccessibility",
+                "Floating avatar update failed",
+                e
+            );
+        }
     }
 
     @Override
