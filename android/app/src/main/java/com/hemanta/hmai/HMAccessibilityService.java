@@ -122,7 +122,7 @@ public class HMAccessibilityService extends AccessibilityService {
                 .append(" | editable=").append(node.isEditable())
                 .append(" | focused=").append(node.isFocused())
                 .append(" | class=").append(node.getClassName())
-                .append('\\n');
+                .append('\n');
         }
 
         for (int i = 0; i < node.getChildCount(); i++) {
