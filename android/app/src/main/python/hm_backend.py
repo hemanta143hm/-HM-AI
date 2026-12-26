@@ -8,6 +8,7 @@ import re
 import secrets
 import time
 import threading
+from hm_gemini_agent import run_gemini_agent
 
 API_KEY = ""
 
@@ -193,7 +194,8 @@ class HMHandler(SimpleHTTPRequestHandler):
 
     def do_OPTIONS(self):
         if self.path not in (
-            "/chat", "/device", "/device/action", "/device/controls", "/device/screen"
+            "/chat", "/device", "/device/action", "/device/controls", "/device/screen",
+            "/device-action/confirm", "/device-action/cancel"
         ):
             self.send_error(404)
             return
@@ -286,7 +288,7 @@ class HMHandler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        global PENDING_SUBMISSION
+        global PENDING_SUBMISSION, PENDING_DEVICE_ACTION
 
         if self.path in (
             "/submission/prepare",
@@ -442,6 +444,125 @@ class HMHandler(SimpleHTTPRequestHandler):
                 })
                 return
 
+        if self.path in (
+            "/device-action/confirm",
+            "/device-action/cancel"
+        ):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if size <= 0 or size > 4096:
+                    self.send_json(400, {
+                        "success": False,
+                        "reply": "Invalid confirmation request."
+                    })
+                    return
+
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid confirmation data")
+
+                pending = PENDING_DEVICE_ACTION
+                token = str(data.get("token", ""))
+
+                if not pending or not secrets.compare_digest(
+                    token, pending.get("token", "")
+                ):
+                    self.send_json(403, {
+                        "success": False,
+                        "reply": "Confirmation invalid ya expire ho gaya."
+                    })
+                    return
+
+                if time.time() > pending.get("expires", 0):
+                    PENDING_DEVICE_ACTION = None
+                    self.send_json(403, {
+                        "success": False,
+                        "reply": "Confirmation expire ho gaya. Command dobara bolo."
+                    })
+                    return
+
+                if self.path == "/device-action/cancel":
+                    PENDING_DEVICE_ACTION = None
+                    self.send_json(200, {
+                        "success": True,
+                        "reply": "Action cancel kar diya. Phone par koi action execute nahi hua."
+                    })
+                    return
+
+                if data.get("confirm") is not True:
+                    self.send_json(403, {
+                        "success": False,
+                        "reply": "Explicit confirmation required."
+                    })
+                    return
+
+                if BRIDGE is None:
+                    self.send_json(503, {
+                        "success": False,
+                        "reply": "Android bridge connected nahi hai."
+                    })
+                    return
+
+                action_name = pending.get("action")
+                if action_name == "set_text":
+                    payload = {
+                        "action": "set_text",
+                        "text": pending.get("text", ""),
+                        "confirm": True
+                    }
+                elif action_name == "click_text":
+                    target = str(pending.get("target", "")).strip()
+                    blocked = (
+                        "send", "delete", "pay", "payment", "publish",
+                        "post", "submit", "confirm", "call", "buy",
+                        "purchase", "transfer", "place order"
+                    )
+                    target_lower = target.casefold()
+
+                    if any(word in target_lower for word in blocked):
+                        PENDING_DEVICE_ACTION = None
+                        self.send_json(403, {
+                            "success": False,
+                            "reply": "Ye sensitive control generic click se execute nahi ho sakta."
+                        })
+                        return
+
+                    payload = {
+                        "action": "click_text",
+                        "target": target,
+                        "confirm": True
+                    }
+                else:
+                    PENDING_DEVICE_ACTION = None
+                    self.send_json(403, {
+                        "success": False,
+                        "reply": "Action allowlist mein nahi hai."
+                    })
+                    return
+
+                # Token is consumed before the Android action to prevent replay.
+                PENDING_DEVICE_ACTION = None
+
+                result = json.loads(str(
+                    BRIDGE.deviceAction(json.dumps(payload))
+                ))
+
+                self.send_json(
+                    200 if result.get("success") else 400,
+                    {
+                        "success": result.get("success") is True,
+                        "reply": str(result.get(
+                            "reply", "Android action process ho gaya."
+                        ))
+                    }
+                )
+            except Exception as e:
+                self.send_json(400, {
+                    "success": False,
+                    "reply": "Device confirmation error: " + str(e)[:160]
+                })
+            return
+
         if self.path == "/device/action":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -468,6 +589,135 @@ class HMHandler(SimpleHTTPRequestHandler):
             if not message:
                 self.send_json(400, {"reply": "Please type a message."})
                 return
+
+            # HM_GEMINI_FUNCTION_CALLING_ROUTE_V1
+            # All normal chat and voice commands go to Gemini before legacy routers.
+            memory_commands = (
+                "/remember", "/memory", "/suggest", "/pending",
+                "/approve", "/reject", "/forget"
+            )
+            is_memory_command = any(
+                message == command or message.startswith(command + " ")
+                for command in memory_commands
+            )
+
+            if not is_memory_command:
+                if not API_KEY:
+                    self.send_json(503, {
+                        "assistant": "HM AI",
+                        "reply": "Gemini online nahi hai ya API key missing hai. Koi phone action execute nahi kiya gaya.",
+                        "offline": True
+                    })
+                    return
+
+                try:
+                    memory = load_memory()
+
+                    auto_fact = extract_auto_fact(message)
+                    if auto_fact:
+                        update_auto_memory(memory, auto_fact)
+
+                    agent_result = run_gemini_agent(
+                        API_KEY,
+                        message,
+                        BRIDGE,
+                        memory.get("history", []),
+                        memory.get("facts", [])
+                    )
+
+                    reply = str(agent_result.get("reply", "")).strip()
+                    if not reply:
+                        reply = "Gemini se response nahi mila."
+
+                    response_data = {
+                        "assistant": "HM AI",
+                        "reply": reply,
+                        "actions": agent_result.get("actions", [])
+                    }
+
+                    pending_action = agent_result.get("pending_action")
+                    if isinstance(pending_action, dict):
+                        action_name = pending_action.get("action")
+                        safe_pending = None
+                        description = ""
+
+                        if action_name == "set_text":
+                            text_value = str(pending_action.get("text", ""))
+                            if text_value.strip() and len(text_value) <= 2000:
+                                safe_pending = {
+                                    "action": "set_text",
+                                    "text": text_value
+                                }
+                                description = (
+                                    "Focused text field mein ye exact text type hoga:\\n\\n"
+                                    + text_value
+                                )
+
+                        elif action_name == "click_text":
+                            target = str(pending_action.get("target", "")).strip()
+                            blocked = (
+                                "send", "delete", "pay", "payment", "publish",
+                                "post", "submit", "confirm", "call", "buy",
+                                "purchase", "transfer", "place order"
+                            )
+                            target_lower = target.casefold()
+
+                            if (
+                                target
+                                and len(target) <= 80
+                                and not any(word in target_lower for word in blocked)
+                            ):
+                                safe_pending = {
+                                    "action": "click_text",
+                                    "target": target
+                                }
+                                description = (
+                                    "Current screen par ye visible control click hoga:\\n\\n"
+                                    + target
+                                )
+
+                        if safe_pending:
+                            token = secrets.token_urlsafe(32)
+                            PENDING_DEVICE_ACTION = {
+                                "token": token,
+                                "action": safe_pending["action"],
+                                "text": safe_pending.get("text"),
+                                "target": safe_pending.get("target"),
+                                "expires": time.time() + 120
+                            }
+                            response_data.update({
+                                "confirmation_required": True,
+                                "confirmation_token": token,
+                                "confirmation_description": description,
+                                "reply": "Action ready hai. Execute karne se pehle confirmation do."
+                            })
+
+                    memory.setdefault("history", []).append({
+                        "user": message,
+                        "assistant": reply
+                    })
+                    memory["history"] = memory["history"][-20:]
+                    save_memory(memory)
+
+                    self.send_json(200, response_data)
+
+                except HTTPError as e:
+                    error = e.read().decode("utf-8", errors="replace")
+                    print("Gemini API HTTP error:", e.code, error[:1000])
+                    self.send_json(502, {
+                        "assistant": "HM AI",
+                        "reply": "Gemini API error HTTP " + str(e.code) + ". Koi local fallback action execute nahi hua."
+                    })
+
+                except Exception as e:
+                    print("Gemini agent error:", repr(e))
+                    self.send_json(502, {
+                        "assistant": "HM AI",
+                        "reply": "Gemini connection ya AI processing error. Koi local fallback action execute nahi hua."
+                    })
+
+                return
+
 
 
 
@@ -690,6 +940,59 @@ class HMHandler(SimpleHTTPRequestHandler):
                         "offline": True,
                         "success": success
                     })
+
+                # HM_VOICE_SCREEN_READER_V1
+                if re.search(
+                    r"\\b(read screen|screen read|screen par kya|"
+                    r"screen pe kya|kya dikh raha|kya likha hai|"
+                    r"padh ke batao|read this screen)\\b",
+                    command
+                ):
+                    result = hm_local_action({
+                        "action": "screen_text"
+                    })
+                    hm_local_reply(
+                        result.get("reply", "Screen text read nahi ho paya."),
+                        result.get("success", False)
+                    )
+                    return
+
+                # HM_VOICE_SCREEN_CONTROLS_V1
+                if re.search(
+                    r"\\b(screen controls|screen buttons|"
+                    r"kaun se buttons|available buttons|"
+                    r"buttons batao|controls batao)\\b",
+                    command
+                ):
+                    result = hm_local_action({
+                        "action": "screen_controls"
+                    })
+                    controls = result.get("controls", [])
+                    if result.get("success"):
+                        summary = []
+                        for item in controls[:25]:
+                            if isinstance(item, dict):
+                                label = (
+                                    item.get("text")
+                                    or item.get("description")
+                                    or item.get("viewId")
+                                )
+                                if label:
+                                    summary.append(str(label))
+
+                        reply = (
+                            "Screen par available controls: "
+                            + ", ".join(summary)
+                            if summary else
+                            "Screen controls mile, lekin unke readable labels nahi mile."
+                        )
+                    else:
+                        reply = result.get(
+                            "reply", "Screen controls read nahi ho paye."
+                        )
+
+                    hm_local_reply(reply, result.get("success", False))
+                    return
 
                 # Battery status
                 if re.search(r"\b(battery|batteri|charge|charging)\b", command):
@@ -1215,6 +1518,7 @@ class HMHandler(SimpleHTTPRequestHandler):
 _SERVER = None
 BRIDGE = None
 PENDING_SUBMISSION = None
+PENDING_DEVICE_ACTION = None
 
 def start_server(api_key, data_dir, device_bridge):
     global API_KEY, MEMORY_FILE, _SERVER, BRIDGE

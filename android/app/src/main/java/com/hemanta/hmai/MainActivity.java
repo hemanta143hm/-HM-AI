@@ -4,6 +4,11 @@ import android.Manifest;
 import android.app.Activity;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.SpeechRecognizer;
+import android.speech.RecognizerIntent;
+import android.speech.RecognitionListener;
+import android.os.Handler;
+import android.os.Looper;
 import android.webkit.JavascriptInterface;
 import java.util.Locale;
 import android.app.AlertDialog;
@@ -36,6 +41,13 @@ private TextToSpeech hmTts;
 private volatile boolean hmTtsReady = false;
 private volatile String hmPendingSpeech;
 private volatile String hmPendingLanguage;
+    // HM_NATIVE_SPEECH_INPUT_FIX_V1
+    private SpeechRecognizer hmSpeechRecognizer;
+    private final Handler hmSpeechHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean hmListeningRequested = false;
+    private String hmRecognitionLanguage = "hi-IN";
+    private boolean hmSpeechRestartQueued = false;
+
 
     private static final int PERMISSION_REQUEST = 101;
     private static final int OVERLAY_REQUEST = 102;
@@ -348,10 +360,16 @@ private volatile String hmPendingLanguage;
                             runOnUiThread(() -> {
                                 if (webView != null) {
                                     webView.evaluateJavascript(
-                                        "if(window.hmNativeSpeechDone)"
-                                        + "window.hmNativeSpeechDone();",
+                                        "if(window.hmNativeSpeechDone)window.hmNativeSpeechDone();",
                                         null
                                     );
+                                }
+                                if (hmListeningRequested) {
+                                    hmSpeechHandler.postDelayed(() -> {
+                                        if (hmListeningRequested && !isFinishing() && !hmSpeechActive) {
+                                            startNativeRecognizerInternal();
+                                        }
+                                    }, 900);
                                 }
                             });
                         }
@@ -409,12 +427,158 @@ private volatile String hmPendingLanguage;
         );
     }
 
+
+    // HM_NATIVE_SPEECH_INPUT_FIX_V2
+    private boolean hmSpeechActive = false;
+    private int hmSpeechRetryCount = 0;
+
+    private void startNativeListening(String language) {
+        if (language != null && !language.trim().isEmpty()) {
+            hmRecognitionLanguage = language.trim();
+        }
+        hmListeningRequested = true;
+        runOnUiThread(this::startNativeRecognizerInternal);
+    }
+
+    private void startNativeRecognizerInternal() {
+        if (!hmListeningRequested || isFinishing() || hmSpeechActive) return;
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            hmListeningRequested = false;
+            runVoiceJs("window.hmNativeVoiceError('not-allowed')");
+            return;
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            hmListeningRequested = false;
+            runVoiceJs("window.hmNativeVoiceError('unavailable')");
+            return;
+        }
+
+        try {
+            if (hmSpeechRecognizer == null) {
+                hmSpeechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                hmSpeechRecognizer.setRecognitionListener(new RecognitionListener() {
+                    @Override public void onReadyForSpeech(Bundle p) {
+                        runVoiceJs("window.hmNativeVoiceReady && window.hmNativeVoiceReady()");
+                    }
+                    @Override public void onBeginningOfSpeech() {}
+                    @Override public void onRmsChanged(float v) {}
+                    @Override public void onBufferReceived(byte[] b) {}
+                    @Override public void onEndOfSpeech() {}
+
+                    @Override public void onError(int error) {
+                        hmSpeechActive = false;
+                        runVoiceJs("window.hmNativeVoiceError(" +
+                            org.json.JSONObject.quote(String.valueOf(error)) + ")");
+
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            hmListeningRequested = false;
+                        } else {
+                            queueNativeSpeechRestart();
+                        }
+                    }
+
+                    @Override public void onResults(Bundle results) {
+                        hmSpeechActive = false;
+                        java.util.ArrayList<String> matches = results == null ? null :
+                            results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+
+                        if (matches != null && !matches.isEmpty()
+                                && matches.get(0) != null
+                                && !matches.get(0).trim().isEmpty()) {
+                            hmSpeechRetryCount = 0;
+                            runVoiceJs("window.hmNativeTranscript(" +
+                                org.json.JSONObject.quote(matches.get(0)) + ")");
+                        } else {
+                            queueNativeSpeechRestart();
+                        }
+                    }
+
+                    @Override public void onPartialResults(Bundle b) {}
+                    @Override public void onEvent(int e, Bundle b) {}
+                });
+            }
+
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, hmRecognitionLanguage);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, hmRecognitionLanguage);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+            intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+
+            hmSpeechActive = true;
+            hmSpeechRecognizer.startListening(intent);
+
+        } catch (Exception e) {
+            hmSpeechActive = false;
+            runVoiceJs("window.hmNativeVoiceError(" +
+                org.json.JSONObject.quote(e.getClass().getSimpleName()) + ")");
+            queueNativeSpeechRestart();
+        }
+    }
+
+    private void queueNativeSpeechRestart() {
+        if (!hmListeningRequested || hmSpeechRestartQueued || isFinishing()) return;
+
+        hmSpeechRetryCount++;
+        if (hmSpeechRetryCount > 8) {
+            hmListeningRequested = false;
+            runVoiceJs("window.hmNativeVoiceError('restart-limit')");
+            return;
+        }
+
+        hmSpeechRestartQueued = true;
+        long delay = Math.min(1000L + hmSpeechRetryCount * 500L, 5000L);
+
+        hmSpeechHandler.postDelayed(() -> {
+            hmSpeechRestartQueued = false;
+            if (hmListeningRequested && !isFinishing() && !hmSpeechActive) {
+                try {
+                    if (hmSpeechRecognizer != null) hmSpeechRecognizer.cancel();
+                } catch (Exception ignored) {}
+                startNativeRecognizerInternal();
+            }
+        }, delay);
+    }
+
+    private void stopNativeListening() {
+        hmListeningRequested = false;
+        hmSpeechRestartQueued = false;
+        hmSpeechRetryCount = 0;
+        hmSpeechHandler.removeCallbacksAndMessages(null);
+        stopNativeRecognizerOnly();
+    }
+
+    private void stopNativeRecognizerOnly() {
+        hmSpeechActive = false;
+        try {
+            if (hmSpeechRecognizer != null) {
+                hmSpeechRecognizer.cancel();
+                hmSpeechRecognizer.destroy();
+                hmSpeechRecognizer = null;
+            }
+        } catch (Exception ignored) {
+            hmSpeechRecognizer = null;
+        }
+    }
+
+    private void runVoiceJs(String script) {
+        runOnUiThread(() -> { if (webView != null) webView.evaluateJavascript(script, null); });
+    }
+
     private class HMVoiceBridge {
         @JavascriptInterface
         public void speak(String text, String language) {
             if (text == null || text.trim().isEmpty()) return;
 
             runOnUiThread(() -> {
+                hmSpeechHandler.removeCallbacksAndMessages(null);
+                hmSpeechRestartQueued = false;
+                stopNativeRecognizerOnly();
                 if (!hmTtsReady || hmTts == null) {
                     hmPendingSpeech = text;
                     hmPendingLanguage = language;
@@ -426,9 +590,13 @@ private volatile String hmPendingLanguage;
         }
 
         @JavascriptInterface
-        public boolean isReady() {
-            return hmTtsReady;
-        }
+        public void startListening(String language) { startNativeListening(language); }
+
+        @JavascriptInterface
+        public void stopListening() { stopNativeListening(); }
+
+        @JavascriptInterface
+        public boolean isReady() { return hmTtsReady; }
     }
 
     private void loadHMInterface() {
@@ -501,6 +669,7 @@ private volatile String hmPendingLanguage;
 
     @Override
     protected void onDestroy() {
+        stopNativeListening();
         if (hmTts != null) {
             hmTts.stop();
             hmTts.shutdown();

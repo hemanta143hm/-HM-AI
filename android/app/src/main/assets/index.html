@@ -1226,11 +1226,7 @@ window.hmNativeSpeechDone = function(){
  speaking = false;
  document.getElementById('core').classList.remove('talking');
  setVoiceStatus(voiceEnabled ? 'LISTENING' : 'VOICE STANDBY');
-
- if(voiceEnabled && !recognition &&
-    document.visibilityState === 'visible'){
-   setTimeout(startRecognition, 700);
- }
+ // Native Java controller resumes listening.
 };
 
 window.hmNativeSpeechError = function(){
@@ -1257,6 +1253,33 @@ async function send(){
   });
   if(!res.ok)throw new Error('HTTP '+res.status);
   let data=await res.json();
+
+  if(data.confirmation_required && data.confirmation_token){
+   const approved=window.confirm(
+    'HM AI CONFIRMATION\n\n'+
+    String(data.confirmation_description||'Requested action')+
+    '\n\nKya execute karna hai?'
+   );
+
+   const endpoint=approved
+    ? 'device-action/confirm'
+    : 'device-action/cancel';
+
+   const actionRes=await fetch('http://127.0.0.1:8081/'+endpoint,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+     token:data.confirmation_token,
+     confirm:approved
+    })
+   });
+
+   const actionData=await actionRes.json();
+   out.textContent=actionData.reply||'Action result unavailable.';
+   speak(out.textContent);
+   return;
+  }
+
   out.textContent=data.reply;
   speak(data.reply);
  }catch(e){
@@ -1265,65 +1288,37 @@ async function send(){
  }
 }
 
+// HM_NATIVE_SPEECH_INPUT_FIX_V1
+function hmNativeVoiceReady(){
+ setVoiceStatus('ACTIVE - LISTENING');
+ document.getElementById('core').classList.add('listening');
+}
+function hmNativeVoiceError(error){
+ const msg=String(error||'voice-error');
+ setVoiceStatus('MIC ERROR: '+msg);
+ if(msg==='not-allowed'||msg==='9') voiceEnabled=false;
+}
+window.hmNativeTranscript=function(transcript){
+ const phrase=String(transcript||'').trim();
+ if(!phrase||speaking||!voiceEnabled)return;
+ document.getElementById('cmd').value=phrase;
+ send();
+};
 function startRecognition(){
- const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!SR){
-  setVoiceStatus('BROWSER VOICE NOT SUPPORTED');
-  document.getElementById('response').textContent='Is browser mein voice recognition support nahi hai.';
-  return;
+ if(!voiceEnabled||speaking)return;
+ if(window.HMNativeVoice && typeof window.HMNativeVoice.startListening==='function'){
+  try{ window.HMNativeVoice.startListening('hi-IN'); setVoiceStatus('REQUESTING NATIVE MICROPHONE...'); return; }
+  catch(e){ setVoiceStatus('NATIVE MIC ERROR'); console.error('HM native speech:',e); }
  }
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){ setVoiceStatus('VOICE RECOGNITION NOT AVAILABLE'); return; }
  if(recognition)return;
-
- recognition=new SR();
- recognition.lang='hi-IN';
- recognition.continuous=true;
- recognition.interimResults=false;
-
- recognition.onstart=()=>{
-  setVoiceStatus('ACTIVE - SAY HM AI');
-  document.getElementById('core').classList.add('listening');
- };
- recognition.onresult=e=>{
-  let transcript=e.results[e.results.length-1][0].transcript.trim();
-  let lower=transcript.toLowerCase();
-
-  if(speaking)return;
-
-  if(!waitingForCommand){
-   if(lower.includes('hm ai')||lower.includes('hey hm')||lower.includes('ए एच एम')||lower.includes('एच एम')){
-    let command=transcript.replace(/hey\s*hm\s*ai|hm\s*ai|hey\s*hm/ig,'').trim();
-    waitingForCommand=true;
-    if(command){
-     document.getElementById('cmd').value=command;
-     waitingForCommand=false;
-     send();
-    }else{
-     document.getElementById('response').textContent='JI, BOLIYE. MAIN SUN RAHA HOON.';
-     speak('Ji, boliye. Main sun raha hoon.');
-    }
-   }
-  }else{
-   waitingForCommand=false;
-   document.getElementById('cmd').value=transcript;
-   send();
-  }
- };
- recognition.onerror=e=>{
-  setVoiceStatus('MIC ERROR: '+e.error);
-  if(e.error==='not-allowed'||e.error==='service-not-allowed'){
-   voiceEnabled=false;
-   recognition=null;
-  }
- };
- recognition.onend=()=>{
-  document.getElementById('core').classList.remove('listening');
-  recognition=null;
-  if(voiceEnabled && !speaking && document.visibilityState==='visible'){
-   setTimeout(startRecognition,1200);
-  }
- };
- try{recognition.start();}
- catch(e){recognition=null;setVoiceStatus('MIC START BLOCKED - TAP MIC');}
+ recognition=new SR(); recognition.lang='hi-IN'; recognition.continuous=true; recognition.interimResults=false;
+ recognition.onstart=()=>{setVoiceStatus('ACTIVE - LISTENING');document.getElementById('core').classList.add('listening');};
+ recognition.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.trim();if(t&&!speaking&&voiceEnabled){document.getElementById('cmd').value=t;send();}};
+ recognition.onerror=e=>{setVoiceStatus('MIC ERROR: '+e.error);if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceEnabled=false;recognition=null;}};
+ recognition.onend=()=>{document.getElementById('core').classList.remove('listening');recognition=null;if(voiceEnabled&&!speaking&&document.visibilityState==='visible')setTimeout(startRecognition,1000);};
+ try{recognition.start();}catch(e){recognition=null;setVoiceStatus('MIC START BLOCKED - TAP MIC');}
 }
 
 function listen(){
@@ -1333,6 +1328,7 @@ function listen(){
   startRecognition();
  }else{
   if(recognition){recognition.onend=null;recognition.stop();recognition=null;}
+  if(window.HMNativeVoice && typeof window.HMNativeVoice.stopListening==='function'){window.HMNativeVoice.stopListening();}
   document.getElementById('core').classList.remove('listening');
   setVoiceStatus('VOICE OFF');
  }
