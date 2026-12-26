@@ -356,6 +356,18 @@ private volatile String hmPendingLanguage;
                         public void onStart(String id) {}
 
                         @Override
+                        public void onStop(String id, boolean interrupted) {
+                            runOnUiThread(() -> {
+                                if (webView != null) {
+                                    webView.evaluateJavascript(
+                                        "if(window.hmNativeSpeechDone)window.hmNativeSpeechDone();",
+                                        null
+                                    );
+                                }
+                            });
+                        }
+
+                        @Override
                         public void onDone(String id) {
                             runOnUiThread(() -> {
                                 if (webView != null) {
@@ -377,6 +389,14 @@ private volatile String hmPendingLanguage;
                         @Override
                         public void onError(String id) {
                             runOnUiThread(() -> {
+                                // Java alone restarts the mic, after errors too.
+                                if (hmListeningRequested) {
+                                    hmSpeechHandler.postDelayed(() -> {
+                                        if (hmListeningRequested && !isFinishing() && !hmSpeechActive) {
+                                            startNativeRecognizerInternal();
+                                        }
+                                    }, 900);
+                                }
                                 if (webView != null) {
                                     webView.evaluateJavascript(
                                         "if(window.hmNativeSpeechError)"
@@ -594,6 +614,63 @@ private volatile String hmPendingLanguage;
 
         @JavascriptInterface
         public void stopListening() { stopNativeListening(); }
+
+        // Opens the next missing permission; the user grants each one.
+        @JavascriptInterface
+        public void openSetup() {
+            runOnUiThread(() -> {
+                try {
+                    String me = "package:" + getPackageName();
+                    String enabled = android.provider.Settings.Secure.getString(
+                        getContentResolver(), "enabled_accessibility_services");
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                                != PackageManager.PERMISSION_GRANTED
+                            || checkSelfPermission(Manifest.permission.CAMERA)
+                                != PackageManager.PERMISSION_GRANTED
+                            || (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED)) {
+                        startActivity(new Intent(
+                            "android.settings.APPLICATION_DETAILS_SETTINGS",
+                            android.net.Uri.parse(me)));
+                    } else if (enabled == null
+                            || !enabled.contains(getPackageName() + "/")) {
+                        startActivity(new Intent(
+                            "android.settings.ACCESSIBILITY_SETTINGS"));
+                    } else if (!android.provider.Settings.canDrawOverlays(MainActivity.this)) {
+                        startActivity(new Intent(
+                            "android.settings.action.MANAGE_OVERLAY_PERMISSION",
+                            android.net.Uri.parse(me)));
+                    } else if (!android.provider.Settings.System.canWrite(MainActivity.this)) {
+                        startActivity(new Intent(
+                            "android.settings.action.MANAGE_WRITE_SETTINGS",
+                            android.net.Uri.parse(me)));
+                    } else {
+                        startActivity(new Intent(
+                            "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS"));
+                    }
+                } catch (Exception e) {
+                    runVoiceJs("alert('Settings screen nahi khuli')");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startBackground() {
+            runOnUiThread(() -> {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) return;
+                stopNativeListening();
+                Intent i = new Intent(MainActivity.this, HMListenService.class);
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+                else startService(i);
+            });
+        }
+
+        @JavascriptInterface
+        public void stopBackground() {
+            stopService(new Intent(MainActivity.this, HMListenService.class));
+        }
 
         @JavascriptInterface
         public boolean isReady() { return hmTtsReady; }

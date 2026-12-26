@@ -1059,6 +1059,23 @@ footer {
  <input id="cmd" placeholder="Type a command..." autocomplete="off">
  <button onclick="send()">SEND</button>
  <button class="mic" onclick="listen()">🎙</button>
+ <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.startBackground()" title="Background listening ON">BG ON</button>
+ <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.stopBackground()" title="Background listening OFF">BG OFF</button>
+ <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.openSetup()" title="Permissions">SETUP</button>
+ <button class="mic" id="camBtn" onclick="hmCameraToggle()" title="Camera comedy mode">📷</button>
+</div>
+
+<!-- HM_CAMERA_COMEDY_UI_V1 -->
+<div id="hmCamPanel" style="display:none;position:fixed;right:10px;bottom:90px;z-index:9999;
+  width:140px;border:2px solid #ff4d4d;border-radius:12px;overflow:hidden;background:#000;
+  box-shadow:0 0 14px rgba(255,77,77,.6)">
+  <div style="background:#c40000;color:#fff;font:bold 11px sans-serif;padding:3px 6px;
+    display:flex;justify-content:space-between;align-items:center">
+    <span>&#9679; CAMERA ON</span>
+    <button onclick="hmCameraStop()" style="background:#fff;color:#c40000;border:0;border-radius:6px;
+      font:bold 11px sans-serif;padding:2px 8px">STOP</button>
+  </div>
+  <video id="hmCamVideo" autoplay playsinline muted style="width:100%;display:block"></video>
 </div>
 
 <section class="memory-panel" id="hmMemoryPanel">
@@ -1189,6 +1206,11 @@ function speak(text){
  speaking = true;
  document.getElementById('core').classList.add('talking');
  setVoiceStatus('HM AI SPEAKING');
+ // HM_SPEAKING_WATCHDOG_V1: never let 'speaking' stay stuck and block the mic
+ clearTimeout(window.hmSpeakWatchdog);
+ window.hmSpeakWatchdog = setTimeout(function(){
+   if(speaking && window.hmNativeSpeechDone) window.hmNativeSpeechDone();
+ }, Math.min(60000, 4000 + clean.length * 90));
 
  if(window.HMNativeVoice &&
     typeof window.HMNativeVoice.speak === 'function'){
@@ -1223,6 +1245,7 @@ function speak(text){
 }
 
 window.hmNativeSpeechDone = function(){
+ clearTimeout(window.hmSpeakWatchdog);
  speaking = false;
  document.getElementById('core').classList.remove('talking');
  setVoiceStatus(voiceEnabled ? 'LISTENING' : 'VOICE STANDBY');
@@ -1345,6 +1368,83 @@ document.addEventListener('visibilitychange',()=>{
   startRecognition();
  }
 });
+
+/* HM_CAMERA_COMEDY_V1 */
+let hmCamStream=null, hmCamTimer=null, hmCamBusy=false, hmCamLastReply='', hmCamFrames=0;
+const HM_CAM_INTERVAL_MS=15000;   // new look every 15 seconds
+const HM_CAM_MAX_FRAMES=40;       // auto-stop after 40 looks (~10 min)
+
+async function hmCameraToggle(){
+ if(hmCamStream){ hmCameraStop(); return; }
+ try{
+  hmCamStream=await navigator.mediaDevices.getUserMedia({
+   video:{facingMode:'user',width:{ideal:480},height:{ideal:360}},audio:false
+  });
+ }catch(e){
+  document.getElementById('response').textContent=
+   'Camera permission nahi mili ya camera busy hai.';
+  setVoiceStatus('CAMERA ERROR');
+  return;
+ }
+ const v=document.getElementById('hmCamVideo');
+ v.srcObject=hmCamStream;
+ document.getElementById('hmCamPanel').style.display='block';
+ document.getElementById('camBtn').style.outline='2px solid #ff4d4d';
+ hmCamFrames=0; hmCamLastReply='';
+ setTimeout(hmCameraLook,1500);
+ hmCamTimer=setInterval(hmCameraLook,HM_CAM_INTERVAL_MS);
+}
+
+function hmCameraStop(){
+ if(hmCamTimer){clearInterval(hmCamTimer);hmCamTimer=null;}
+ if(hmCamStream){hmCamStream.getTracks().forEach(t=>t.stop());hmCamStream=null;}
+ const v=document.getElementById('hmCamVideo'); if(v) v.srcObject=null;
+ document.getElementById('hmCamPanel').style.display='none';
+ document.getElementById('camBtn').style.outline='none';
+ setVoiceStatus(voiceEnabled?'LISTENING':'CAMERA OFF');
+}
+
+async function hmCameraLook(){
+ if(!hmCamStream||hmCamBusy||speaking) return;
+ if(document.visibilityState!=='visible'){ hmCameraStop(); return; }
+ if(hmCamFrames>=HM_CAM_MAX_FRAMES){
+  hmCameraStop();
+  document.getElementById('response').textContent='Camera mode auto-stop ho gaya. Dobara chalane ke liye 📷 dabao.';
+  return;
+ }
+ const v=document.getElementById('hmCamVideo');
+ if(!v.videoWidth) return;
+ hmCamBusy=true;
+ try{
+  const c=document.createElement('canvas');
+  const scale=Math.min(1,480/v.videoWidth);
+  c.width=Math.round(v.videoWidth*scale);
+  c.height=Math.round(v.videoHeight*scale);
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  const b64=c.toDataURL('image/jpeg',0.6).split(',')[1];
+  hmCamFrames++;
+  const res=await fetch('http://127.0.0.1:8081/camera/frame',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({image:b64,mime:'image/jpeg',last_reply:hmCamLastReply})
+  });
+  const data=await res.json();
+  if(data&&data.reply){
+   hmCamLastReply=String(data.reply);
+   document.getElementById('response').textContent=hmCamLastReply;
+   if(data.success) speak(hmCamLastReply);
+  }
+ }catch(e){
+  document.getElementById('response').textContent='Camera AI se connection nahi ho paya.';
+ }finally{
+  hmCamBusy=false;
+ }
+}
+
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState!=='visible' && hmCamStream) hmCameraStop();
+});
+
 document.getElementById('cmd').addEventListener('keydown',e=>{
  if(e.key==='Enter')send();
 });
