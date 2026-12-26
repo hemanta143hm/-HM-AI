@@ -976,6 +976,16 @@ footer {
 /* END HM_ANDROID_DASHBOARD_V1 */
 
 </style>
+<style>/* HM_INPUT_AND_VOICEBARS_V1 */
+.command{flex-wrap:wrap!important;gap:8px!important}
+.command #cmd{flex:1 0 100%!important;width:100%!important;min-width:0!important;min-height:52px;font-size:17px!important;box-sizing:border-box}
+.command button{flex:1 1 0!important;min-width:0!important;min-height:48px;font-size:14px!important;padding:6px 2px!important}
+#hmBars{position:absolute;bottom:3%;left:50%;transform:translateX(-50%);display:none;gap:4px;align-items:flex-end;height:34px;z-index:5;pointer-events:none}
+#hmBars i{width:5px;height:6px;border-radius:3px;background:#00ff9c;box-shadow:0 0 8px #00ff9c;animation:hmBar .45s ease-in-out infinite alternate}
+#hmBars i:nth-child(2n){animation-delay:.15s}#hmBars i:nth-child(3n){animation-delay:.3s}
+#core.talking #hmBars{display:flex}
+@keyframes hmBar{to{height:32px}}
+</style>
 </head>
 <body>
 <canvas id="matrix"></canvas>
@@ -995,6 +1005,7 @@ footer {
 
  <div class="portrait-area">
   <div id="core">
+   <div id="hmBars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
    <div class="avatar" id="avatar">
     <img src="/assets/avatar.jpg" alt="HM AI hacker avatar" class="avatar-photo">
     <div class="avatar-scan"></div><div class="avatar-shine"></div>
@@ -1413,7 +1424,8 @@ async function hmCameraLook(){
   return;
  }
  const v=document.getElementById('hmCamVideo');
- if(!v.videoWidth) return;
+ if(!v.videoWidth){ setTimeout(hmCameraLook,1000); return; }
+ document.getElementById('response').textContent='Dekh raha hoon...';
  hmCamBusy=true;
  try{
   const c=document.createElement('canvas');
@@ -1432,10 +1444,12 @@ async function hmCameraLook(){
   if(data&&data.reply){
    hmCamLastReply=String(data.reply);
    document.getElementById('response').textContent=hmCamLastReply;
-   if(data.success) speak(hmCamLastReply);
+   speak(hmCamLastReply); // errors are spoken too
+   if(!data.success) hmCameraStop();
   }
  }catch(e){
   document.getElementById('response').textContent='Camera AI se connection nahi ho paya.';
+  speak('Camera AI se connection nahi ho paya.'); hmCameraStop();
  }finally{
   hmCamBusy=false;
  }
@@ -1715,5 +1729,119 @@ window.addEventListener('load', () => {
 // END HM_ANDROID_DASHBOARD_V1
 
 </script>
+<script>/* HM_LIPSYNC_V1: swap mouth frames while #core has class "talking" */
+(function(){
+ const img=document.querySelector('.avatar-photo'), core=document.getElementById('core');
+ if(!img||!core)return;
+ const rest=img.getAttribute('src');
+ const frames=[rest,'/assets/avatar_talk1.jpg','/assets/avatar_talk2.jpg'];
+ frames.forEach(f=>{const p=new Image();p.src=f;});
+ let last=0;
+ setInterval(function(){
+  let n=0;
+  if(core.classList.contains('talking')){ do{n=Math.floor(Math.random()*3);}while(n===last); }
+  if(n!==last){ img.setAttribute('src',frames[n]); last=n; }
+ },120);
+})();
+</script>
+<!-- HM_HACKER_FX_V1 -->
+<style>
+#hmBoot{position:fixed;inset:0;z-index:100000;background:#000;color:#00ff9c;font:14px/1.8 monospace;padding:18vh 24px;white-space:pre-wrap}
+#hmTerm{margin:8px;border:1px solid #00ff9c;border-radius:10px;background:rgba(0,10,6,.9);color:#7dffc4;font:11px/1.6 monospace;padding:8px 10px;height:120px;overflow:auto;box-shadow:0 0 14px rgba(0,255,156,.35);white-space:pre-wrap}
+</style>
+<script>
+(function(){
+ const boot=document.createElement('div');boot.id='hmBoot';document.body.appendChild(boot);
+ const lines=['> HM AI CORE starting...','> loading interface','> loading voice module','> loading memory panel','> WELCOME, BOSS'];
+ let i=0;
+ const t=setInterval(()=>{ if(i<lines.length) boot.textContent+=lines[i++]+'\n'; else{clearInterval(t);boot.remove();} },450);
+ boot.onclick=()=>{clearInterval(t);boot.remove();};
+
+ const term=document.createElement('div');term.id='hmTerm';
+ const cmd=document.querySelector('.command'); cmd.parentNode.insertBefore(term,cmd.nextSibling);
+ function log(m){
+  term.textContent+='['+new Date().toLocaleTimeString()+'] '+m+'\n';
+  term.textContent=term.textContent.split('\n').slice(-30).join('\n');
+  term.scrollTop=term.scrollHeight;
+ }
+ log('terminal ready');
+ log('network: '+(navigator.onLine?'ONLINE':'OFFLINE'));
+ window.addEventListener('online',()=>log('network: ONLINE'));
+ window.addEventListener('offline',()=>log('network: OFFLINE'));
+ if(navigator.getBattery) navigator.getBattery().then(b=>{
+  const show=()=>log('battery: '+Math.round(b.level*100)+'%'+(b.charging?' (charging)':''));
+  show(); b.addEventListener('chargingchange',show);
+ });
+ // mirror every AI reply into the terminal
+ const out=document.getElementById('response');
+ if(out) new MutationObserver(()=>log('AI > '+out.textContent.trim())).observe(out,{childList:true,characterData:true,subtree:true});
+ document.getElementById('cmd').addEventListener('keydown',e=>{if(e.key==='Enter')log('YOU > '+e.target.value);},true);
+})();
+</script>
+<!-- HM_DESIGN_V3 -->
+<style>
+body{background:radial-gradient(ellipse at 50% 18%,#06351f 0,#01140c 40%,#000503 100%)!important}
+#matrix{opacity:.45!important}
+#hmFx{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+#hmFx .floor{position:absolute;left:-50%;right:-50%;bottom:0;height:38vh;background:repeating-linear-gradient(90deg,transparent 0 38px,rgba(0,255,156,.22) 38px 39px),repeating-linear-gradient(0deg,transparent 0 38px,rgba(0,255,156,.22) 38px 39px);transform:perspective(260px) rotateX(58deg);transform-origin:bottom;animation:hmFloor 2s linear infinite}
+#hmFx .beam{position:absolute;left:0;right:0;height:90px;background:linear-gradient(transparent,rgba(0,255,156,.09),transparent);animation:hmBeam 6s linear infinite}
+@keyframes hmFloor{to{background-position:0 39px,0 39px}}
+@keyframes hmBeam{from{top:-100px}to{top:100%}}
+#core{position:relative}
+#core .hmRing{position:absolute;inset:-9px;border-radius:50%;pointer-events:none;border:3px solid transparent;border-top-color:#00ff9c;border-bottom-color:rgba(0,255,156,.55);filter:drop-shadow(0 0 7px #00ff9c);animation:hmSpin 7s linear infinite}
+#core .hmRing.two{inset:-19px;border:2px dashed rgba(0,255,156,.55);animation:hmSpin 18s linear infinite reverse}
+#core.talking .hmRing{animation-duration:1.6s}
+@keyframes hmSpin{to{transform:rotate(360deg)}}
+.stat{border:1px solid #00e99a!important;background:linear-gradient(135deg,rgba(0,60,38,.75),rgba(0,12,8,.85))!important;box-shadow:inset 0 0 14px rgba(0,255,156,.18),0 0 10px rgba(0,255,156,.25)!important}
+.command #cmd{order:1;flex:1 1 52%!important;width:auto!important}
+.command button{order:4}
+.command button[onclick="send()"]{order:2;flex:0 0 72px!important}
+.command button[onclick="listen()"]{order:2;flex:0 0 58px!important}
+.command::after{content:"";order:3;flex-basis:100%}
+@media(prefers-reduced-motion:reduce){#hmFx *,#core .hmRing{animation:none!important}}
+</style>
+<script>
+(function(){
+ const fx=document.createElement('div');fx.id='hmFx';
+ fx.innerHTML='<div class="floor"></div><div class="beam"></div>';
+ document.body.insertBefore(fx,document.body.firstChild);
+ const core=document.getElementById('core');
+ ['','two'].forEach(c=>{const r=document.createElement('div');r.className='hmRing '+c;core.appendChild(r);});
+})();
+</script>
+<script>/* HM_QUICK_COMMANDS_V1 */
+(function(){
+ const original=window.send, box=document.getElementById('cmd'), out=document.getElementById('response');
+ function reply(t){out.textContent=t;box.value='';speak(t);}
+ function run(k,v,a,b){window.HMNativeVoice.quick(k,v||'',a||0,b||0);}
+ const enc=encodeURIComponent;
+ const rules=[
+  [/^(open camera|camera (kholo|khol do))$/i,()=>{run('camera');return 'Camera khol raha hoon';}],
+  [/^(?:call|dial) ([+0-9 ]{3,15})$/i,m=>{run('dial',m[1]);return 'Number dial screen par hai, call aap dabaiye';}],
+  [/^alarm (\d{1,2})[: ](\d{2})$/i,m=>{if(+m[1]>23||+m[2]>59)return 'Time sahi likhiye, jaise alarm 06:30';run('alarm','',+m[1],+m[2]);return 'Alarm ki request bhej di';}],
+  [/^timer (\d{1,3}) ?(?:min|minute|minutes)$/i,m=>{run('timer','',+m[1]*60);return m[1]+' minute ka timer';}],
+  [/^youtube (.+)$/i,m=>{run('url','https://www.youtube.com/results?search_query='+enc(m[1]));return 'YouTube par dhoondh raha hoon';}],
+  [/^google (.+)$/i,m=>{run('url','https://www.google.com/search?q='+enc(m[1]));return 'Google par dhoondh raha hoon';}],
+  [/^(?:weather|mausam)(?: (.+))?$/i,m=>{run('url','https://www.google.com/search?q='+enc('weather '+(m[1]||'')));return 'Mausam dikha raha hoon';}],
+  [/^(?:map|rasta) (.+)$/i,m=>{run('url','geo:0,0?q='+enc(m[1]));return 'Map khol raha hoon';}],
+  [/^volume (up|down)$/i,m=>{run('volume','',m[1].toLowerCase()==='up'?1:-1);return 'Volume badal diya';}],
+  [/^(play|pause)( music)?$/i,()=>{run('media','',85);return 'Music play ya pause';}],
+  [/^next song$/i,()=>{run('media','',87);return 'Agla gaana';}],
+  [/^good morning$/i,()=>{let n=[];try{n=JSON.parse(localStorage.getItem('hmNotes')||'[]');}catch(e){}return 'Good morning! Abhi '+new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})+' baje hain. Internet '+(navigator.onLine?'chalu':'band')+' hai. '+(n.length?'Aapke notes: '+n.slice(-3).join('. '):'Koi note nahi hai.');}],
+ [/^remind(?:er)? (\d{1,3}) ?(?:min|minute|minutes) (.+)$/i,m=>{if(+m[1]<1)return 'Kam se kam 1 minute likhiye';setTimeout(function(){speak('Reminder: '+m[2]);document.getElementById('response').textContent='Reminder: '+m[2];},+m[1]*60000);return m[1]+' minute baad yaad dilaunga, app khula rakhiye';}],
+ [/^note (.+)$/i,m=>{try{const n=JSON.parse(localStorage.getItem('hmNotes')||'[]');n.push(m[1]);localStorage.setItem('hmNotes',JSON.stringify(n.slice(-50)));return 'Note save ho gaya';}catch(e){return 'Note save nahi hua';}}],
+  [/^(show notes|notes dikhao)$/i,()=>{try{const n=JSON.parse(localStorage.getItem('hmNotes')||'[]');return n.length?n.join('. '):'Koi note nahi hai';}catch(e){return 'Notes nahi khule';}}],
+  [/^theme (green|blue|red|purple)$/i,m=>{const d={green:0,blue:70,red:220,purple:130}[m[1].toLowerCase()];document.documentElement.style.filter=d?'hue-rotate('+d+'deg)':'';return 'Theme badal di';}]
+ ];
+ window.send=async function(){
+  const v=box.value.trim().replace(/^(hm ai|hm)[ ,]+/i,'').replace(/[.!?]+$/,'');
+  if(window.HMNativeVoice&&window.HMNativeVoice.quick){
+   for(const [re,fn] of rules){const m=v.match(re); if(m){reply(fn(m));return;}}
+  }
+  return original.apply(this,arguments);
+ };
+})();
+</script>
+<script src="/assets/lab.js"></script>
 </body>
 </html>

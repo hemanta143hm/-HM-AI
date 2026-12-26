@@ -279,6 +279,32 @@ public class HMAccessibilityService extends AccessibilityService {
         return findAndClick(root, normalized, 0);
     }
 
+    /** Taps a search/chat result, ignoring the input box that holds the same text. */
+    public boolean clickResult(String target) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || target == null || target.trim().isEmpty()) return false;
+        java.util.List<AccessibilityNodeInfo> found = new java.util.ArrayList<>();
+        collectResults(root, target.trim(), 0, found);
+        if (found.size() != 1) return false;
+        for (AccessibilityNodeInfo n = found.get(0); n != null; n = n.getParent()) {
+            if (n.isClickable()) return n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return false;
+    }
+
+    private void collectResults(AccessibilityNodeInfo node, String target, int depth,
+            java.util.List<AccessibilityNodeInfo> found) {
+        if (node == null || depth > 25) return;
+        CharSequence text = node.getText();
+        if (!node.isEditable() && text != null
+                && text.toString().trim().equalsIgnoreCase(target)) {
+            found.add(node);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectResults(node.getChild(i), target, depth + 1, found);
+        }
+    }
+
     private int countExactMatches(
             AccessibilityNodeInfo node,
             String target,

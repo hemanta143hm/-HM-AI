@@ -161,11 +161,14 @@ def run_whatsapp_workflow(recipient, draft):
                 or screen.get("package") != "com.whatsapp"):
             return stop("WhatsApp screen verify nahi hui.")
 
-        search = wa_action({
-            "action": "click_text",
-            "target": "Search",
-            "confirm": True
-        })
+        for label in ("Search", "Ask Meta AI or Search", "Search\u2026", "Search..."):
+            search = wa_action({
+                "action": "click_text",
+                "target": label,
+                "confirm": True
+            })
+            if search.get("success"):
+                break
 
         if not search.get("success"):
             return stop(
@@ -202,7 +205,7 @@ def run_whatsapp_workflow(recipient, draft):
             )
 
         selected = wa_action({
-            "action": "click_text",
+            "action": "click_result",
             "target": recipient,
             "confirm": True
         })

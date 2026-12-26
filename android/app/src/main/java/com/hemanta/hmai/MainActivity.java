@@ -496,6 +496,11 @@ private volatile String hmPendingLanguage;
                         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                             hmListeningRequested = false;
                         } else {
+                            // Silence is normal: do not count it toward restart-limit.
+                            if (error == SpeechRecognizer.ERROR_NO_MATCH
+                                    || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                                hmSpeechRetryCount = 0;
+                            }
                             queueNativeSpeechRestart();
                         }
                     }
@@ -614,6 +619,46 @@ private volatile String hmPendingLanguage;
 
         @JavascriptInterface
         public void stopListening() { stopNativeListening(); }
+
+        // HM_QUICK_ACTIONS_V1: opens phone apps; the user completes calls himself.
+        @JavascriptInterface
+        public void quick(String kind, String value, int a, int b) {
+            runOnUiThread(() -> {
+                try {
+                    android.media.AudioManager am = (android.media.AudioManager)
+                        getSystemService(AUDIO_SERVICE);
+                    Intent i = null;
+                    switch (kind) {
+                        case "camera":
+                            i = new Intent("android.media.action.STILL_IMAGE_CAMERA"); break;
+                        case "dial":
+                            i = new Intent(Intent.ACTION_DIAL,
+                                android.net.Uri.parse("tel:" + android.net.Uri.encode(value))); break;
+                        case "alarm":
+                            i = new Intent("android.intent.action.SET_ALARM")
+                                .putExtra("android.intent.extra.alarm.HOUR", a)
+                                .putExtra("android.intent.extra.alarm.MINUTES", b); break;
+                        case "timer":
+                            i = new Intent("android.intent.action.SET_TIMER")
+                                .putExtra("android.intent.extra.alarm.LENGTH", a); break;
+                        case "url":
+                            i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)); break;
+                        case "volume":
+                            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                                a, android.media.AudioManager.FLAG_SHOW_UI); break;
+                        case "media":
+                            am.dispatchMediaKeyEvent(new android.view.KeyEvent(
+                                android.view.KeyEvent.ACTION_DOWN, a));
+                            am.dispatchMediaKeyEvent(new android.view.KeyEvent(
+                                android.view.KeyEvent.ACTION_UP, a)); break;
+                        default: break;
+                    }
+                    if (i != null) startActivity(i);
+                } catch (Exception e) {
+                    runVoiceJs("alert('Is phone par ye action nahi khula')");
+                }
+            });
+        }
 
         // Opens the next missing permission; the user grants each one.
         @JavascriptInterface

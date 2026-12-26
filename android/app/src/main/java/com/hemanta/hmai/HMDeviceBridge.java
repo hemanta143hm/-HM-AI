@@ -370,6 +370,20 @@ public class HMDeviceBridge {
                               : "Editable text field nahi mila ya text enter nahi hua.");
                 }
 
+                case "click_result": {
+                    if (!data.optBoolean("confirm", false)) {
+                        return result(false, "Explicit permission required.");
+                    }
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+                    if (service == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+                    boolean tapped = service.clickResult(data.optString("target", ""));
+                    return result(tapped, tapped ? "Contact opened."
+                        : "Ek exact contact result nahi mila.");
+                }
+
                 case "click_text": {
                     if (!data.optBoolean("confirm", false)) {
                         return result(false,
