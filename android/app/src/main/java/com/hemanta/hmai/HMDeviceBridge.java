@@ -370,6 +370,39 @@ public class HMDeviceBridge {
                               : "Editable text field nahi mila ya text enter nahi hua.");
                 }
 
+                case "youtube_search": {
+                    HMAccessibilityService s = HMAccessibilityService.getInstance();
+                    if (s == null) {
+                        return result(false, "Accessibility permission enable karo.");
+                    }
+                    android.content.Intent i = new android.content.Intent(
+                        android.content.Intent.ACTION_VIEW, android.net.Uri.parse(
+                        "https://www.youtube.com/results?search_query="
+                        + android.net.Uri.encode(data.optString("text", ""))));
+                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    s.startActivity(i);
+                    return result(true, "YouTube par search kar diya.");
+                }
+
+                case "status": {
+                    final String note = data.optString("text", "");
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        HMAccessibilityService s = HMAccessibilityService.getInstance();
+                        if (s != null) {
+                            android.widget.Toast.makeText(s, "HM AI: " + note,
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return result(true, "ok");
+                }
+
+                case "click_search": {
+                    HMAccessibilityService service =
+                        HMAccessibilityService.getInstance();
+                    boolean ok = service != null && service.clickSearch();
+                    return result(ok, ok ? "Search opened." : "Search button nahi mila.");
+                }
+
                 case "click_result": {
                     if (!data.optBoolean("confirm", false)) {
                         return result(false, "Explicit permission required.");

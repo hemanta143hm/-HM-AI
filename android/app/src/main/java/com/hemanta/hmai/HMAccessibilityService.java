@@ -305,6 +305,27 @@ public class HMAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** Taps the search button or bar even when its label differs between app versions. */
+    public boolean clickSearch() {
+        return tapSearch(getRootInActiveWindow(), 0);
+    }
+
+    private boolean tapSearch(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 25) return false;
+        String hint = (String.valueOf(node.getText()) + " "
+            + node.getContentDescription() + " " + node.getViewIdResourceName())
+            .toLowerCase(java.util.Locale.ROOT);
+        if (hint.contains("search")) {
+            for (AccessibilityNodeInfo n = node; n != null; n = n.getParent()) {
+                if (n.isClickable()) return n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (tapSearch(node.getChild(i), depth + 1)) return true;
+        }
+        return false;
+    }
+
     private int countExactMatches(
             AccessibilityNodeInfo node,
             String target,

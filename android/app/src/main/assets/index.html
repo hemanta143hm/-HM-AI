@@ -1086,6 +1086,7 @@ footer {
     <button onclick="hmCameraStop()" style="background:#fff;color:#c40000;border:0;border-radius:6px;
       font:bold 11px sans-serif;padding:2px 8px">STOP</button>
   </div>
+  <button onclick="hmCameraFlip()" style="width:100%;background:#003d26;color:#00ff9c;border:0;padding:6px;font:bold 11px sans-serif">FRONT / BACK</button>
   <video id="hmCamVideo" autoplay playsinline muted style="width:100%;display:block"></video>
 </div>
 
@@ -1182,6 +1183,7 @@ function resize(){
 }
 resize();window.addEventListener('resize',resize);
 function rain(){
+ if(document.getElementById('core')?.classList.contains('talking')){setTimeout(()=>requestAnimationFrame(rain),300);return;}
  ctx.fillStyle='rgba(2,8,6,0.09)';
  ctx.fillRect(0,0,c.width,c.height);
  ctx.fillStyle='#00ff75';ctx.font='14px monospace';
@@ -1190,7 +1192,7 @@ function rain(){
   if(y*16>c.height&&Math.random()>.975)drops[i]=0;
   drops[i]++;
  });
- requestAnimationFrame(rain);
+ setTimeout(()=>requestAnimationFrame(rain),66);
 }
 rain();
 
@@ -1381,7 +1383,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 
 /* HM_CAMERA_COMEDY_V1 */
-let hmCamStream=null, hmCamTimer=null, hmCamBusy=false, hmCamLastReply='', hmCamFrames=0;
+let hmCamFacing='user', hmCamUserText='', hmCamStream=null, hmCamTimer=null, hmCamBusy=false, hmCamLastReply='', hmCamFrames=0;
 const HM_CAM_INTERVAL_MS=15000;   // new look every 15 seconds
 const HM_CAM_MAX_FRAMES=40;       // auto-stop after 40 looks (~10 min)
 
@@ -1389,7 +1391,7 @@ async function hmCameraToggle(){
  if(hmCamStream){ hmCameraStop(); return; }
  try{
   hmCamStream=await navigator.mediaDevices.getUserMedia({
-   video:{facingMode:'user',width:{ideal:480},height:{ideal:360}},audio:false
+   video:{facingMode:hmCamFacing,width:{ideal:480},height:{ideal:360}},audio:false
   });
  }catch(e){
   document.getElementById('response').textContent=
@@ -1415,6 +1417,11 @@ function hmCameraStop(){
  setVoiceStatus(voiceEnabled?'LISTENING':'CAMERA OFF');
 }
 
+async function hmCameraFlip(){
+ hmCamFacing=hmCamFacing==='user'?'environment':'user';
+ if(hmCamStream){ hmCameraStop(); await hmCameraToggle(); }
+}
+
 async function hmCameraLook(){
  if(!hmCamStream||hmCamBusy||speaking) return;
  if(document.visibilityState!=='visible'){ hmCameraStop(); return; }
@@ -1438,8 +1445,9 @@ async function hmCameraLook(){
   const res=await fetch('http://127.0.0.1:8081/camera/frame',{
    method:'POST',
    headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({image:b64,mime:'image/jpeg',last_reply:hmCamLastReply})
+   body:JSON.stringify({image:b64,mime:'image/jpeg',last_reply:hmCamLastReply,user_text:hmCamUserText})
   });
+  hmCamUserText='';
   const data=await res.json();
   if(data&&data.reply){
    hmCamLastReply=String(data.reply);
@@ -1741,7 +1749,19 @@ window.addEventListener('load', () => {
   let n=0;
   if(core.classList.contains('talking')){ do{n=Math.floor(Math.random()*3);}while(n===last); }
   if(n!==last){ img.setAttribute('src',frames[n]); last=n; }
- },120);
+ },180);
+ const shut=new Image(); shut.src='/assets/avatar_blink.jpg';
+ (function blink(){ setTimeout(()=>{
+  if(!core.classList.contains('talking')){ img.setAttribute('src',shut.src); setTimeout(()=>{img.setAttribute('src',frames[last]);},140); }
+  blink(); },2500+Math.random()*3500); })();
+ const out=document.getElementById('response');
+ new MutationObserver(()=>{
+  const t=out.textContent.toLowerCase();
+  const e=/haha|mazaa|joke|badhiya|great|good/.test(t)?'\u{1F604}':/sorry|nahi|error|fail/.test(t)?'\u{1F615}':/\?/.test(t)?'\u{1F914}':'\u{1F642}';
+  const s=document.createElement('div'); s.textContent=e;
+  s.style.cssText='position:absolute;right:-6px;top:0;font-size:38px;z-index:20;transition:all 1.8s;pointer-events:none';
+  core.appendChild(s); setTimeout(()=>{s.style.transform='translateY(-40px)';s.style.opacity='0';},60); setTimeout(()=>s.remove(),2000);
+ }).observe(out,{childList:true,characterData:true,subtree:true});
 })();
 </script>
 <!-- HM_HACKER_FX_V1 -->
@@ -1843,5 +1863,29 @@ body{background:radial-gradient(ellipse at 50% 18%,#06351f 0,#01140c 40%,#000503
 })();
 </script>
 <script src="/assets/lab.js"></script>
+<script src="/assets/screen.js"></script>
+<script>/* HM_CAMERA_CHAT_V1: while the camera is on, plain talk goes to the camera chat */
+(function(){
+ const next=window.send, box=document.getElementById('cmd');
+ window.send=function(){
+  const v=box.value.trim();
+  if(hmCamStream && v && !/(message|msg|whatsapp|instagram|call|open|kholo|alarm|timer|youtube|google|volume|note|lab)/i.test(v)){
+   box.value=''; hmCamUserText=v; clearInterval(hmCamTimer); hmCamTimer=setInterval(hmCameraLook,30000);
+   speaking=false; hmCameraLook(); return;
+  }
+  return next.apply(this,arguments);
+ };
+})();
+</script>
+<style>/* HM_LITE_TALKING_V1: cheap effects only while speaking */
+#core.talking .avatar,#core.talking .avatar-photo,#core.talking #avatar{animation:none!important;filter:none!important}
+#core.talking .avatar{box-shadow:0 0 18px #00ff9c!important}
+#core .hmRing{filter:none!important;will-change:transform}
+#core.talking .hmRing{animation-duration:7s!important}
+#core.talking .avatar-scan,#core.talking .avatar-shine{display:none}
+body:has(#core.talking) #hmFx{display:none}
+#hmBars i{box-shadow:none!important;height:32px!important;transform-origin:bottom;animation-name:hmBarScale!important}
+@keyframes hmBarScale{from{transform:scaleY(.2)}to{transform:scaleY(1)}}
+</style>
 </body>
 </html>
