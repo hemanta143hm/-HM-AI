@@ -1291,7 +1291,7 @@ async function send(){
   let data=await res.json();
 
   if(data.confirmation_required && data.confirmation_token){
-   const approved=window.confirm(
+   const approved=await window.hmAsk(
     'HM AI CONFIRMATION\n\n'+
     String(data.confirmation_description||'Requested action')+
     '\n\nKya execute karna hai?'
@@ -1336,8 +1336,15 @@ function hmNativeVoiceError(error){
  if(msg==='not-allowed'||msg==='9') voiceEnabled=false;
 }
 window.hmNativeTranscript=function(transcript){
- const phrase=String(transcript||'').trim();
+ let phrase=String(transcript||'').trim();
+ // HM_NO_DOUBLE_V2: 'hello hello' becomes 'hello'
+ const w=phrase.split(/\s+/),half=w.length/2;
+ if(w.length>1&&w.length%2===0&&w.slice(0,half).join(' ').toLowerCase()===w.slice(half).join(' ').toLowerCase())phrase=w.slice(0,half).join(' ');
  if(!phrase||speaking||!voiceEnabled)return;
+ if(window.hmAnswer){window.hmAnswer(phrase);return;}
+ // HM_DEDUPE_V1: same sentence twice within 8s is sent once
+ if(window.hmLast===phrase&&Date.now()-window.hmLastAt<8000){setTimeout(startRecognition,800);return;}
+ window.hmLast=phrase;window.hmLastAt=Date.now();
  document.getElementById('cmd').value=phrase;
  send();
 };
@@ -1904,6 +1911,38 @@ window.addEventListener('load',()=>setTimeout(async()=>{
   if(b&&b.percentage<=20&&b.status!=='CHARGING')m+=' Battery '+b.percentage+' percent hai, charge laga lijiye.';}catch(e){}
  document.getElementById('response').textContent=m; speak(m);
 },3000));
+</script>
+<script>/* HM_SEND_GUARD_V1: whatever calls send, same text goes once in 4s */
+(function(){const next=window.send,box=document.getElementById('cmd');let last='',at=0;
+window.send=function(){const v=box.value.trim().toLowerCase();
+ if(v&&v===last&&Date.now()-at<4000){box.value='';return;}
+ last=v;at=Date.now();return next.apply(this,arguments);};})();
+</script>
+<script>/* HM_BRIEFING_V1: time, battery, notes and recent calls in one go */
+(function(){const next=window.send,box=document.getElementById('cmd');
+window.send=async function(){
+ if(!/^(briefing|aaj ki briefing)$/i.test(box.value.trim()))return next.apply(this,arguments);
+ box.value='';
+ let m='Boss, abhi '+new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})+' baje hain.';
+ try{const b=(await (await fetch('http://127.0.0.1:8081/device')).json()).battery;if(b)m+=' Battery '+b.percentage+' percent.';}catch(e){}
+ try{const n=JSON.parse(localStorage.getItem('hmNotes')||'[]');m+=n.length?' Notes: '+n.slice(-3).join('. ')+'.':' Koi note nahi hai.';}catch(e){}
+ try{const c=window.HMNativeVoice.callLog();m+=c?' Haal ke call aur message: '+c.split('\n').slice(0,3).join('. '):' Koi naya call ya message nahi hai.';}catch(e){}
+ document.getElementById('response').textContent=m;speak(m);
+};})();
+</script>
+<script>/* HM_VOICE_CONFIRM_V1: answer haan / nahi by voice */
+window.hmAsk=question=>new Promise(resolve=>{
+ const end=ok=>{clearTimeout(timer);window.hmAnswer=null;resolve(ok);};
+ const timer=setTimeout(()=>end(false),25000);
+ window.hmAnswer=t=>{
+  t=t.toLowerCase().replace(/[.!?।]/g,'').trim();
+  if(/^(hn|han|haan|ha|haa|yes|ok|okay|हाँ|हां|हा|ओके)( boss| ji| karo| करो)?$/.test(t))end(true);
+  else if(/^(nahi|nahin|na|no|cancel|mat karo|नहीं|नही|ना|मत करो)$/.test(t))end(false);
+  else setTimeout(startRecognition,500);
+ };
+ document.getElementById('response').textContent=question+' (haan ya nahi boliye)';
+ speak('Boss, permission chahiye. Haan ya nahi?');
+});
 </script>
 </body>
 </html>

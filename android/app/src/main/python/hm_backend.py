@@ -396,17 +396,22 @@ def run_camera_comedy(api_key, image_b64, mime, history_hint="", user_text=""):
 SCREEN_PROMPT = (
     "Decide what the app screen should show for the user's message (Hindi, Hinglish "
     "or English). Understand the meaning; no fixed wording is needed. Reply with JSON only: "
-    '{"type": "photo|video|collage|diagram|command|agent|other", "command": "see below", "query": "short English image search '
+    '{"type": "photo|video|collage|diagram|command|agent|chat|other", "command": "see below", "query": "short English image search '
     'term", "answer": "short Hinglish answer", "steps": ["diagram box labels in order"]}. '
     "photo, video or collage: the user wants to see something. diagram: a question that is "
     "clearer with a flow or parts diagram; give 3 to 7 steps and a full answer. other: "
-    "agent: a task needing several steps inside other apps or websites, such as open "
+    "Any request to search, play, scroll, click or type inside YouTube, Chrome, Instagram or any app is agent. So is anything to do inside Chrome, Instagram or any other app. "
+    "agent: a task needing several steps inside other apps or websites, including "
+    "playing or clicking any video or song on YouTube, such as open "
     "Chrome, find something on a site and continue. "
-    "everything else, including plain chat, messages, opening one app, torch, brightness and memory. "
+    "chat: a joke, greeting or general question that needs no earlier conversation, saved "
+    "memory, phone screen or live news; put the full friendly reply in answer and call the "
+    "user Boss. other: "
+    "everything else, including follow-up chat, messages, opening one app, torch, brightness and memory. "
     "command: the user means one of these app features, however they word it. Put exactly one "
     "of these strings in command, filling <>: open camera; camera off; camera flip; background on; "
     "background off; call <number>; alarm <HH:MM, 24 hour>; timer <n> min; reminder <n> min <text>; "
-    "youtube <search>; google <search>; weather <city>; map <place>; volume up; volume down; play; "
+    "youtube <search>; google <search>; weather <city>; map <place>; briefing; volume up; volume down; play; "
     "pause; next song; previous song; note <text>; show notes; good morning; theme <green|blue|red|purple>; "
     "cyber lab; close cyber lab; password check <text>; generate password; link check <url>; "
     "scam check <text>; hash <text>; cipher <text>; base64 <text>; base64 decode <text>; "
@@ -933,7 +938,7 @@ class HMHandler(SimpleHTTPRequestHandler):
                 self.send_json(200, run_screen_plan(
                     API_KEY, str(data.get("message", "")), str(data.get("last", ""))))
             except Exception:
-                self.send_json(200, {"type": "other"})
+                self.send_json(200, {"type": "other", "error": True})
             return
 
         if self.path == "/camera/frame":

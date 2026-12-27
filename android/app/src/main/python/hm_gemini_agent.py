@@ -7,6 +7,34 @@ MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
 
 FUNCTIONS = [
     {
+        "name": "phone_task",
+        "description": "Do a multi-step job in other apps: work inside any app such as YouTube, Chrome or Instagram: search, open, scroll, click, type.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"goal": {"type": "STRING"}},
+            "required": ["goal"]
+        }
+    },
+    {
+        "name": "do_task",
+        "description": "Do a multi-step job on the phone: search and play on YouTube, "
+                       "open or click a video, browse a site.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"goal": {"type": "STRING"}},
+            "required": ["goal"]
+        }
+    },
+    {
+        "name": "look_screen",
+        "description": "See the phone screen as an image: which video, cartoon, app or picture is showing.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"question": {"type": "STRING"}},
+            "required": ["question"]
+        }
+    },
+    {
         "name": "media",
         "description": "Control the video or song playing on the phone.",
         "parameters": {
@@ -198,6 +226,9 @@ def _bridge_action(bridge, payload):
     return result
 
 
+_VISION_KEY = [""]
+
+
 def _execute_function(name, args, bridge):
     if not isinstance(args, dict):
         return {"success": False, "reply": "Invalid function arguments."}
@@ -206,6 +237,28 @@ def _execute_function(name, args, bridge):
         if bridge is None:
             return {"success": False, "reply": "Android bridge unavailable."}
         return json.loads(str(bridge.deviceStatus()))
+
+    if name == "do_task":
+        from hm_autopilot import run_autopilot
+        return {"success": True, "reply": run_autopilot(
+            _VISION_KEY[0], str(args.get("goal", "")), bridge)}
+
+    if name == "phone_task":
+        from hm_autopilot import run_autopilot
+        return {"success": True,
+                "reply": run_autopilot(_VISION_KEY[0], str(args.get("goal", "")), bridge)}
+
+    if name == "look_screen":
+        shot = json.loads(str(bridge.deviceAction(json.dumps({"action": "screenshot"}))))
+        if shot.get("success") is not True:
+            return shot
+        reply = _request_gemini(_VISION_KEY[0], {"contents": [{"role": "user", "parts": [
+            {"text": "Screen dekhkar Hinglish mein chhota jawab do. Cartoon character aur "
+                     "title pehchano; asli logon ko chehre se nahi, sirf likhe naam se. "
+                     + str(args.get("question", ""))[:500]},
+            {"inlineData": {"mimeType": "image/jpeg", "data": shot["reply"]}}]}]})
+        parts = reply["candidates"][0]["content"]["parts"]
+        return {"success": True, "reply": "".join(p.get("text", "") for p in parts)}
 
     if name == "media":
         return _bridge_action(bridge, {"action": "media", "value": str(args.get("value", ""))})
@@ -316,6 +369,7 @@ def _execute_function(name, args, bridge):
 
 
 def run_gemini_agent(api_key, message, bridge, history=None, facts=None):
+    _VISION_KEY[0] = api_key
     if not api_key:
         raise ValueError("Gemini API key missing.")
 
@@ -341,7 +395,7 @@ def run_gemini_agent(api_key, message, bridge, history=None, facts=None):
     })
 
     system_prompt = (
-        "You are HM AI, a capable personal Android AI assistant. Call the user Boss. "
+        "You are HM AI, a capable personal Android AI assistant. Call the user Boss. Chat like a warm, witty friend and joke back when Boss is joking. "
         "When asked about what is on the screen or in a video, read screen_text first. "
         "Understand natural language in Romanized Hindi, Hindi, Odia and English. "
         "Reply in Romanized Hindi when the user uses Romanized Hindi. "

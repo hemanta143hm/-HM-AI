@@ -277,6 +277,25 @@ public class HMDeviceBridge {
                     return result(true, "Clipboard updated.");
                 }
 
+                case "stop_button": {
+                    HMAccessibilityService s = HMAccessibilityService.getInstance();
+                    if (s == null) return result(false, "Accessibility permission enable karo.");
+                    if ("check".equals(value)) {
+                        return result(HMAccessibilityService.stopPressed, "");
+                    }
+                    s.stopButton("show".equals(value));
+                    return result(true, "");
+                }
+
+                case "screenshot": {
+                    HMAccessibilityService shooter = HMAccessibilityService.getInstance();
+                    String image = shooter == null ? "" : shooter.screenshotBase64();
+                    if (image.isEmpty()) {
+                        return result(false, "Screen nahi dekh paya. Accessibility OFF karke ON karo.");
+                    }
+                    return result(true, image);
+                }
+
                 case "screen_text": {
                     HMAccessibilityService service =
                         HMAccessibilityService.getInstance();

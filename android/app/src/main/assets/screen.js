@@ -2,7 +2,7 @@
 (function(){
  const panel=document.createElement('div');
  panel.style.cssText='display:none;position:fixed;left:8px;right:8px;top:70px;max-height:62vh;overflow:auto;z-index:9800;background:#000d08;border:2px solid #00ff9c;border-radius:14px;box-shadow:0 0 18px #00ff9c;color:#aaffd0;font:12px monospace;padding:8px';
- panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>AI SCREEN</b><button style="background:#00ff9c;border:0;border-radius:8px;padding:5px 12px">CLOSE</button></div><div></div>';
+ panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>AI SCREEN v20</b><button style="background:#00ff9c;border:0;border-radius:8px;padding:5px 12px">CLOSE</button></div><div></div>';
  const body=panel.lastElementChild;
  panel.querySelector('button').onclick=()=>{panel.style.display='none';body.textContent='';};
  const btn=document.createElement('button');btn.textContent='AI SCREEN';
@@ -46,17 +46,35 @@
   });
  }
  window.hmShow=show; window.hmLog=line;
+ // HM_STATUS_CHECK_V1
+ const check=document.createElement('button');check.textContent='CHECK';
+ check.style.cssText=btn.style.cssText+';left:auto;right:12px;bottom:90px';document.body.appendChild(check);
+ check.onclick=async()=>{
+  const rows=[];
+  try{window.HMNativeVoice.status().split(';').forEach(x=>rows.push(x.split('=')));}catch(e){rows.push(['Android connection','false']);}
+  rows.push(['Internet',String(navigator.onLine)]);
+  try{const r=await (await fetch('http://127.0.0.1:8081/screen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'hello'})})).json();rows.push(['Gemini',String(!r.error)]);}catch(e){rows.push(['Gemini','false']);}
+  line('CHECK','\n'+rows.map(r=>(r[1]==='true'?'\u2705 ':'\u274C ')+r[0]).join('\n'));
+ };
  const next=window.send, box=document.getElementById('cmd');
+ let pending='', sentAt=0; // HM_ONE_SEND_V3: lock at the point that prints and sends
  window.send=async function(){
   const v=box.value.trim();
   if(!v)return;
+  const key=v.toLowerCase().replace(/[.!?।]/g,'');
+  if(key===pending||(key===window.hmSentKey&&Date.now()-sentAt<8000)){box.value='';return;}
+  pending=window.hmSentKey=key; sentAt=Date.now();
+  setTimeout(()=>{if(pending===key)pending='';},8000);
   line('Aap',v); box.value='';
   let p={type:'other'};
   try{
    p=await (await fetch('http://127.0.0.1:8081/screen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:v,last:lastTopic})})).json();
   }catch(e){}
+  if(p.type==='chat'&&p.answer){ // HM_ONE_REQUEST_V1
+   const r=String(p.answer); document.getElementById('response').textContent=r; speak(r); return;
+  }
   if(p.type==='agent'){
-   if(!window.confirm('HM AI phone chala kar ye kaam kare?\n\n'+v+'\n\nRokne ke liye BG ON karke "ruko" boliye.'))return;
+   if(!/youtube|यूट्यूब/i.test(v)&&!await window.hmAsk('HM AI phone chala kar ye kaam kare: '+v+'? Rokne ke liye BG ON karke ruko boliye.'))return;
    line('HM AI','Kaam shuru kar raha hoon...');
    let r='Kaam shuru nahi hua.';
    try{r=(await (await fetch('http://127.0.0.1:8081/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({goal:v})})).json()).reply||r;}catch(e){}
@@ -67,7 +85,7 @@
    const own={'camera off':()=>{if(hmCamStream)hmCameraStop();},'camera flip':()=>hmCameraFlip(),
     'background on':()=>document.querySelector('[title="Background listening ON"]').click(),
     'background off':()=>document.querySelector('[title="Background listening OFF"]').click()}[c.toLowerCase()];
-   if(own){own();line('HM AI',c);return;}
+   if(own){own();line('HM AI',c);setTimeout(startRecognition,800);return;}
    box.value=c;return next.apply(this,arguments);
   }
   if(!['photo','video','collage','diagram'].includes(p.type)){box.value=v;return next.apply(this,arguments);}

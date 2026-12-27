@@ -452,9 +452,17 @@ private volatile String hmPendingLanguage;
     private boolean hmSpeechActive = false;
     private int hmSpeechRetryCount = 0;
 
+    private boolean hmAskedCalls;
+
     @Override protected void onResume() {
         super.onResume();
         HMListenService.appVisible = true;
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !hmAskedCalls
+                && checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            hmAskedCalls = true;
+            requestPermissions(new String[]{Manifest.permission.ANSWER_PHONE_CALLS}, 9911);
+        }
         runVoiceJs("if(window.startRecognition)startRecognition()");
     }
 
@@ -523,9 +531,14 @@ private volatile String hmPendingLanguage;
                             results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
 
                         if (matches != null && !matches.isEmpty()
+                                && android.os.SystemClock.elapsedRealtime() > HMNotificationService.muteUntil
                                 && matches.get(0) != null
                                 && !matches.get(0).trim().isEmpty()) {
                             hmSpeechRetryCount = 0;
+                            if (HMNotificationService.heard(MainActivity.this, matches.get(0))) {
+                                queueNativeSpeechRestart();
+                                return;
+                            }
                             runVoiceJs("window.hmNativeTranscript(" +
                                 org.json.JSONObject.quote(matches.get(0)) + ")");
                         } else {
@@ -628,6 +641,23 @@ private volatile String hmPendingLanguage;
 
         @JavascriptInterface
         public void startListening(String language) { startNativeListening(language); }
+
+        @android.webkit.JavascriptInterface
+        public String callLog() {
+            return getSharedPreferences("hm_log", MODE_PRIVATE).getString("log", "");
+        }
+
+        @android.webkit.JavascriptInterface
+        public String status() {
+            String notes = android.provider.Settings.Secure.getString(
+                getContentResolver(), "enabled_notification_listeners");
+            return "Mic permission=" + (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED)
+                + ";Camera permission=" + (checkSelfPermission(Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED)
+                + ";Accessibility=" + (HMAccessibilityService.getInstance() != null)
+                + ";Notification access=" + (notes != null && notes.contains(getPackageName()));
+        }
 
         @JavascriptInterface
         public void stopListening() { stopNativeListening(); }

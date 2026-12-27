@@ -101,7 +101,13 @@ public class HMListenService extends Service {
             @Override public void onResults(Bundle r) {
                 ArrayList<String> list =
                     r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                if (appVisible || list == null || list.isEmpty()) schedule(400);
+                if (!appVisible && list != null && !list.isEmpty()
+                        && HMNotificationService.heard(HMListenService.this, list.get(0))) {
+                    schedule(400);
+                    return;
+                }
+                if (appVisible || list == null || list.isEmpty()
+                        || android.os.SystemClock.elapsedRealtime() < HMNotificationService.muteUntil) schedule(400);
                 else handle(list.get(0));
             }
             @Override public void onError(int error) {
