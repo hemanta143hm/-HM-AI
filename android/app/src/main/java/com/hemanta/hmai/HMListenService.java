@@ -35,6 +35,7 @@ public class HMListenService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     static volatile boolean appVisible; // HM_ONE_MIC_V1
     private SpeechRecognizer recognizer;
+    private volatile boolean watching; // HM_VOICE_WAKE_V1
     private TextToSpeech tts;
     private String pendingToken;
     private long pendingUntil;
@@ -62,7 +63,7 @@ public class HMListenService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         Notification n = b.setContentTitle("HM AI sun raha hai")
-            .setContentText("Seedha boliye. Band karne ke liye: band karo")
+            .setContentText("Hello sir boliye. Chup karne ke liye: stop")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "STOP", stop).build())
@@ -107,8 +108,14 @@ public class HMListenService extends Service {
                     return;
                 }
                 if (appVisible || list == null || list.isEmpty()
-                        || android.os.SystemClock.elapsedRealtime() < HMNotificationService.muteUntil) schedule(400);
-                else handle(list.get(0));
+                        || android.os.SystemClock.elapsedRealtime() < HMNotificationService.muteUntil) {
+                    schedule(400);
+                    return;
+                }
+                String command = HMWake.filter(list.get(0));
+                if (command == null) schedule(400);
+                else if (command.isEmpty()) say("Yes Boss");
+                else handle(command);
             }
             @Override public void onError(int error) {
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) stopSelf();
@@ -133,13 +140,55 @@ public class HMListenService extends Service {
         main.post(() -> { busy = false; schedule(500); });
     }
 
+    static volatile long quietUntil; // HM_VIDEO_QUIET_V1
+    private long lastPlayingAt;
+
+    private HMWakeWord wakeWord;
+
+    private HMWakeWord wakeWord() {
+        if (wakeWord == null) wakeWord = new HMWakeWord(this, new HMWakeWord.Callback() {
+            @Override public void onWake() {
+                wakeWord.stop();
+                android.media.AudioManager am =
+                    (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                am.dispatchMediaKeyEvent(new android.view.KeyEvent(0, 127)); // pause video
+                am.dispatchMediaKeyEvent(new android.view.KeyEvent(1, 127));
+                HMWake.awake = true;
+                quietUntil = 0;
+                lastPlayingAt = 0;
+                say("Yes Boss");
+            }
+            @Override public void onStopWord() { HMWake.awake = false; }
+        });
+        return wakeWord;
+    }
+
     private void listenNow() {
         if (stopped || busy || recognizer == null) return;
+        HMAccessibilityService overlay = HMAccessibilityService.getInstance();
+        boolean playing = ((android.media.AudioManager)
+            getSystemService(AUDIO_SERVICE)).isMusicActive();
+        boolean tapped = android.os.SystemClock.elapsedRealtime() < HMAccessibilityService.talkUntil;
+        long clock = android.os.SystemClock.elapsedRealtime();
+        if (playing) lastPlayingAt = clock;
+        if (tapped) HMWake.awake = true;
+        if (overlay != null) overlay.micButton(!appVisible && (playing || tapped));
+        watching = false;
         if (appVisible) { // the app's own mic is in charge
+            wakeWord().stop();
             recognizer.cancel();
             schedule(1000);
             return;
         }
+        // asleep or a video around: only the offline wake word, which never pauses it
+        if (!tapped && (!HMWake.awake || playing || clock < quietUntil
+                || clock - lastPlayingAt < 6000)) {
+            recognizer.cancel();
+            wakeWord().start();
+            schedule(700);
+            return;
+        }
+        wakeWord().stop();
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -155,6 +204,9 @@ public class HMListenService extends Service {
 
     private void handle(String heard) {
         String t = heard.trim().toLowerCase(Locale.ROOT);
+        if (t.matches(".*(youtube|video|song|gaana|play|chala|यूट्यूब|वीडियो|गाना|चला).*")) {
+            quietUntil = android.os.SystemClock.elapsedRealtime() + 60000;
+        }
 
         // A pending action needs an explicit yes; anything else cancels it.
         if (pendingToken != null) {
@@ -227,10 +279,60 @@ public class HMListenService extends Service {
 
     @Override
     public void onDestroy() {
+        watching = false;
+        if (HMAccessibilityService.getInstance() != null) {
+            HMAccessibilityService.getInstance().micButton(false);
+        }
         stopped = true;
         main.removeCallbacks(listen);
+        if (wakeWord != null) wakeWord.release();
         if (recognizer != null) recognizer.destroy();
         if (tts != null) tts.shutdown();
         super.onDestroy();
+    }
+
+    private boolean onEarphones() {
+        for (android.media.AudioDeviceInfo d : ((android.media.AudioManager)
+                getSystemService(AUDIO_SERVICE))
+                .getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+            int t = d.getType();
+            if (t == 3 || t == 4 || t == 8 || t == 22) return true; // wired, Bluetooth, USB
+        }
+        return false;
+    }
+
+    // Measures loudness only. It does not take audio focus, so the video keeps playing.
+    private void watchVoice() {
+        if (watching) return;
+        watching = true;
+        new Thread(() -> {
+            android.media.AudioRecord mic = null;
+            try {
+                mic = new android.media.AudioRecord(
+                    android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                    android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT, 16000);
+                mic.startRecording();
+                short[] buffer = new short[1600]; // 0.1 second
+                int loud = 0;
+                while (watching) {
+                    int n = mic.read(buffer, 0, buffer.length);
+                    if (n <= 0) break;
+                    double sum = 0;
+                    for (int i = 0; i < n; i++) sum += (double) buffer[i] * buffer[i];
+                    loud = Math.sqrt(sum / n) > 2500 ? loud + 1 : 0;
+                    if (loud >= 3) {
+                        HMAccessibilityService.talkUntil =
+                            android.os.SystemClock.elapsedRealtime() + 8000;
+                        break;
+                    }
+                }
+            } catch (SecurityException | IllegalStateException | IllegalArgumentException e) {
+                android.util.Log.w("HMListen", "Voice watch failed", e);
+            } finally {
+                if (mic != null) mic.release();
+                watching = false;
+            }
+        }).start();
     }
 }

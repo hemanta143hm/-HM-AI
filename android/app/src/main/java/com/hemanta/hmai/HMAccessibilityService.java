@@ -71,6 +71,35 @@ public class HMAccessibilityService extends AccessibilityService {
         });
     }
 
+    // HM_MIC_BUTTON_V1: while a video or song plays, the mic opens only on tap
+    static volatile long talkUntil;
+    private android.widget.Button micButton;
+
+    public void micButton(boolean show) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            if (show == (micButton != null)) return;
+            android.view.WindowManager wm =
+                (android.view.WindowManager) getSystemService(WINDOW_SERVICE);
+            if (!show) {
+                wm.removeView(micButton);
+                micButton = null;
+                return;
+            }
+            micButton = new android.widget.Button(this);
+            micButton.setText("HM MIC");
+            micButton.setBackgroundColor(0xCC00AA66);
+            micButton.setTextColor(0xFFFFFFFF);
+            micButton.setOnClickListener(v ->
+                talkUntil = android.os.SystemClock.elapsedRealtime() + 8000);
+            android.view.WindowManager.LayoutParams p = new android.view.WindowManager.LayoutParams(
+                -2, -2, android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                android.graphics.PixelFormat.TRANSLUCENT);
+            p.gravity = android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL;
+            wm.addView(micButton, p);
+        });
+    }
+
     public static HMAccessibilityService getInstance() {
         return instance;
     }

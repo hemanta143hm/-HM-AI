@@ -2,7 +2,7 @@
 (function(){
  const panel=document.createElement('div');
  panel.style.cssText='display:none;position:fixed;left:8px;right:8px;top:70px;max-height:62vh;overflow:auto;z-index:9800;background:#000d08;border:2px solid #00ff9c;border-radius:14px;box-shadow:0 0 18px #00ff9c;color:#aaffd0;font:12px monospace;padding:8px';
- panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>AI SCREEN v20</b><button style="background:#00ff9c;border:0;border-radius:8px;padding:5px 12px">CLOSE</button></div><div></div>';
+ panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>AI SCREEN v24</b><button style="background:#00ff9c;border:0;border-radius:8px;padding:5px 12px">CLOSE</button></div><div></div>';
  const body=panel.lastElementChild;
  panel.querySelector('button').onclick=()=>{panel.style.display='none';body.textContent='';};
  const btn=document.createElement('button');btn.textContent='AI SCREEN';

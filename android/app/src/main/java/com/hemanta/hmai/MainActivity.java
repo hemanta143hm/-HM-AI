@@ -468,6 +468,7 @@ private volatile String hmPendingLanguage;
 
     @Override protected void onPause() {
         HMListenService.appVisible = false;
+        HMListenService.quietUntil = android.os.SystemClock.elapsedRealtime() + 15000;
         stopNativeListening();
         super.onPause();
     }
@@ -539,8 +540,15 @@ private volatile String hmPendingLanguage;
                                 queueNativeSpeechRestart();
                                 return;
                             }
-                            runVoiceJs("window.hmNativeTranscript(" +
-                                org.json.JSONObject.quote(matches.get(0)) + ")");
+                            String command = HMWake.filter(matches.get(0));
+                            if (command == null) {
+                                queueNativeSpeechRestart();
+                            } else if (command.isEmpty()) {
+                                runVoiceJs("speak('Yes Boss')");
+                            } else {
+                                runVoiceJs("window.hmNativeTranscript(" +
+                                    org.json.JSONObject.quote(command) + ")");
+                            }
                         } else {
                             queueNativeSpeechRestart();
                         }
