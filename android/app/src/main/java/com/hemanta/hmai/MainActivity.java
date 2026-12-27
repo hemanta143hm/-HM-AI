@@ -452,6 +452,18 @@ private volatile String hmPendingLanguage;
     private boolean hmSpeechActive = false;
     private int hmSpeechRetryCount = 0;
 
+    @Override protected void onResume() {
+        super.onResume();
+        HMListenService.appVisible = true;
+        runVoiceJs("if(window.startRecognition)startRecognition()");
+    }
+
+    @Override protected void onPause() {
+        HMListenService.appVisible = false;
+        stopNativeListening();
+        super.onPause();
+    }
+
     private void startNativeListening(String language) {
         if (language != null && !language.trim().isEmpty()) {
             hmRecognitionLanguage = language.trim();

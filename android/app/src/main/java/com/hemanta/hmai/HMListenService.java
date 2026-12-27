@@ -33,6 +33,7 @@ public class HMListenService extends Service {
     private static final String[] WAKE = {"hm ai", "h m ai", "एचएम", "एच एम", "hm", "h m"};
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    static volatile boolean appVisible; // HM_ONE_MIC_V1
     private SpeechRecognizer recognizer;
     private TextToSpeech tts;
     private String pendingToken;
@@ -100,7 +101,7 @@ public class HMListenService extends Service {
             @Override public void onResults(Bundle r) {
                 ArrayList<String> list =
                     r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                if (list == null || list.isEmpty()) schedule(400);
+                if (appVisible || list == null || list.isEmpty()) schedule(400);
                 else handle(list.get(0));
             }
             @Override public void onError(int error) {
@@ -128,6 +129,11 @@ public class HMListenService extends Service {
 
     private void listenNow() {
         if (stopped || busy || recognizer == null) return;
+        if (appVisible) { // the app's own mic is in charge
+            recognizer.cancel();
+            schedule(1000);
+            return;
+        }
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);

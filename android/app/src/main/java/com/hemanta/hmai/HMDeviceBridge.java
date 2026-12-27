@@ -497,6 +497,15 @@ public class HMDeviceBridge {
                                              : "Scrollable area nahi mila.");
                 }
 
+                case "media": {
+                    int key = "next".equals(value) ? 87 : "previous".equals(value) ? 88 : 85;
+                    android.media.AudioManager am = (android.media.AudioManager)
+                        context.getSystemService(Context.AUDIO_SERVICE);
+                    am.dispatchMediaKeyEvent(new android.view.KeyEvent(0, key));
+                    am.dispatchMediaKeyEvent(new android.view.KeyEvent(1, key));
+                    return result(true, "Media button dab gaya.");
+                }
+
                 case "open_url": {
                     if (!value.startsWith("https://")) {
                         return result(false, "Sirf https link.");

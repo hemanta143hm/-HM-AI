@@ -323,7 +323,8 @@ CAMERA_SYSTEM_PROMPT = (
 )
 
 CAMERA_ASSIST_PROMPT = (
-    "You are HM AI, a friendly assistant who can see through the phone camera. Talk "
+    "You are HM AI, a friendly assistant who can see through the phone camera. Call "
+    "the user Boss, greet them when you first see them, and offer help. Talk "
     "naturally in the user's language (Hindi or Hinglish). Understand what they mean. "
     "If a question is visible on paper, book or screen, read it and answer it correctly "
     "with short steps. If the image is unclear, say so instead of guessing. Do not name "
@@ -406,7 +407,7 @@ SCREEN_PROMPT = (
     "of these strings in command, filling <>: open camera; camera off; camera flip; background on; "
     "background off; call <number>; alarm <HH:MM, 24 hour>; timer <n> min; reminder <n> min <text>; "
     "youtube <search>; google <search>; weather <city>; map <place>; volume up; volume down; play; "
-    "pause; next song; note <text>; show notes; good morning; theme <green|blue|red|purple>; "
+    "pause; next song; previous song; note <text>; show notes; good morning; theme <green|blue|red|purple>; "
     "cyber lab; close cyber lab; password check <text>; generate password; link check <url>; "
     "scam check <text>; hash <text>; cipher <text>; base64 <text>; base64 decode <text>; "
     "binary <text>; hex <text>; url encode <text>; morse <text>; json format <text>; "

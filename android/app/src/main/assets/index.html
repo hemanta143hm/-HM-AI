@@ -1070,8 +1070,8 @@ footer {
  <input id="cmd" placeholder="Type a command..." autocomplete="off">
  <button onclick="send()">SEND</button>
  <button class="mic" onclick="listen()">🎙</button>
- <button class="mic" onclick="if(window.HMNativeVoice){voiceEnabled=false;HMNativeVoice.startBackground();setVoiceStatus('BACKGROUND LISTENING')}" title="Background listening ON">BG ON</button>
- <button class="mic" onclick="if(window.HMNativeVoice){HMNativeVoice.stopBackground();voiceEnabled=true;setTimeout(startRecognition,800)}" title="Background listening OFF">BG OFF</button>
+ <button class="mic" onclick="if(window.HMNativeVoice){HMNativeVoice.startBackground();setVoiceStatus('BG ON - app band hone par sunega')}" title="Background listening ON">BG ON</button>
+ <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.stopBackground()" title="Background listening OFF">BG OFF</button>
  <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.openSetup()" title="Permissions">SETUP</button>
  <button class="mic" id="camBtn" onclick="hmCameraToggle()" title="Camera comedy mode">📷</button>
 </div>
@@ -1854,6 +1854,7 @@ body{background:radial-gradient(ellipse at 50% 18%,#06351f 0,#01140c 40%,#000503
   [/^volume (up|down)$/i,m=>{run('volume','',m[1].toLowerCase()==='up'?1:-1);return 'Volume badal diya';}],
   [/^(play|pause)( music)?$/i,()=>{run('media','',85);return 'Music play ya pause';}],
   [/^next song$/i,()=>{run('media','',87);return 'Agla gaana';}],
+  [/^previous song$/i,()=>{run('media','',88);return 'Pichhla gaana';}],
   [/^good morning$/i,()=>{let n=[];try{n=JSON.parse(localStorage.getItem('hmNotes')||'[]');}catch(e){}return 'Good morning! Abhi '+new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})+' baje hain. Internet '+(navigator.onLine?'chalu':'band')+' hai. '+(n.length?'Aapke notes: '+n.slice(-3).join('. '):'Koi note nahi hai.');}],
  [/^remind(?:er)? (\d{1,3}) ?(?:min|minute|minutes) (.+)$/i,m=>{if(+m[1]<1)return 'Kam se kam 1 minute likhiye';setTimeout(function(){speak('Reminder: '+m[2]);document.getElementById('response').textContent='Reminder: '+m[2];},+m[1]*60000);return m[1]+' minute baad yaad dilaunga, app khula rakhiye';}],
  [/^note (.+)$/i,m=>{try{const n=JSON.parse(localStorage.getItem('hmNotes')||'[]');n.push(m[1]);localStorage.setItem('hmNotes',JSON.stringify(n.slice(-50)));return 'Note save ho gaya';}catch(e){return 'Note save nahi hua';}}],
@@ -1895,5 +1896,14 @@ body:has(#core.talking) #hmFx{display:none}
 #hmBars i{box-shadow:none!important;height:32px!important;transform-origin:bottom;animation-name:hmBarScale!important}
 @keyframes hmBarScale{from{transform:scaleY(.2)}to{transform:scaleY(1)}}
 </style>
+<script>/* HM_BOSS_GREETING_V1 */
+window.addEventListener('load',()=>setTimeout(async()=>{
+ const h=new Date().getHours();
+ let m=(h<12?'Good morning':h<17?'Good afternoon':'Good evening')+' Boss! Kya kaam karu?';
+ try{const b=(await (await fetch('http://127.0.0.1:8081/device')).json()).battery;
+  if(b&&b.percentage<=20&&b.status!=='CHARGING')m+=' Battery '+b.percentage+' percent hai, charge laga lijiye.';}catch(e){}
+ document.getElementById('response').textContent=m; speak(m);
+},3000));
+</script>
 </body>
 </html>

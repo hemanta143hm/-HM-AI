@@ -7,6 +7,15 @@ MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
 
 FUNCTIONS = [
     {
+        "name": "media",
+        "description": "Control the video or song playing on the phone.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"value": {"type": "STRING", "description": "play_pause, next or previous"}},
+            "required": ["value"]
+        }
+    },
+    {
         "name": "device_status",
         "description": "Read phone battery, charging, volume and brightness status.",
         "parameters": {"type": "OBJECT", "properties": {}}
@@ -198,6 +207,9 @@ def _execute_function(name, args, bridge):
             return {"success": False, "reply": "Android bridge unavailable."}
         return json.loads(str(bridge.deviceStatus()))
 
+    if name == "media":
+        return _bridge_action(bridge, {"action": "media", "value": str(args.get("value", ""))})
+
     if name == "screen_text":
         result = _bridge_action(bridge, {"action": "screen_text"})
         result["reply"] = str(result.get("reply", ""))[:8000]
@@ -329,7 +341,8 @@ def run_gemini_agent(api_key, message, bridge, history=None, facts=None):
     })
 
     system_prompt = (
-        "You are HM AI, a capable personal Android AI assistant. "
+        "You are HM AI, a capable personal Android AI assistant. Call the user Boss. "
+        "When asked about what is on the screen or in a video, read screen_text first. "
         "Understand natural language in Romanized Hindi, Hindi, Odia and English. "
         "Reply in Romanized Hindi when the user uses Romanized Hindi. "
         "Do not depend on fixed command phrases. Understand the user's intent from context. "
