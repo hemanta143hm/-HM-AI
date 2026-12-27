@@ -61,7 +61,7 @@ public class HMListenService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         Notification n = b.setContentTitle("HM AI sun raha hai")
-            .setContentText("Bolo: HM, ... ")
+            .setContentText("Seedha boliye. Band karne ke liye: band karo")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "STOP", stop).build())
@@ -155,16 +155,19 @@ public class HMListenService extends Service {
             return;
         }
 
+        // Wake word is optional: strip it if said, answer everything else too.
+        String command = t;
         for (String w : WAKE) {
             if (t.equals(w) || t.startsWith(w + " ")) {
-                String command = t.substring(w.length()).trim();
-                if (command.isEmpty()) say("Haan, boliye");
-                else if (command.equals("band karo") || command.equals("बंद करो")) stopSelf();
-                else request("/chat", "message", command, false);
-                return;
+                command = t.substring(w.length()).trim();
+                break;
             }
         }
-        schedule(300);
+        if (command.isEmpty()) say("Haan, boliye");
+        else if (command.equals("band karo") || command.equals("बंद करो")) stopSelf();
+        else if (command.matches(".*(your name|(tumhara|aapka|tera|apna) (naam|name)|(तुम्हारा|आपका|तेरा|अपना) (नाम|नेम)).*"))
+            say("Mera naam HM AI hai");
+        else request("/chat", "message", command, false);
     }
 
     private void request(String path, String key, String value, boolean confirm) {

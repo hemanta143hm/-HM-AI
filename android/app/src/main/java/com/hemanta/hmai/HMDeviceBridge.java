@@ -497,6 +497,16 @@ public class HMDeviceBridge {
                                              : "Scrollable area nahi mila.");
                 }
 
+                case "open_url": {
+                    if (!value.startsWith("https://")) {
+                        return result(false, "Sirf https link.");
+                    }
+                    context.startActivity(new Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse(value))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return result(true, "Link khul gaya.");
+                }
+
                 case "open_app": {
                     String packageName = data.optString("package", "").trim();
                     String appName = data.optString("app_name", "").trim();

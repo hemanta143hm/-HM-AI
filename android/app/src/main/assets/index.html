@@ -1070,8 +1070,8 @@ footer {
  <input id="cmd" placeholder="Type a command..." autocomplete="off">
  <button onclick="send()">SEND</button>
  <button class="mic" onclick="listen()">🎙</button>
- <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.startBackground()" title="Background listening ON">BG ON</button>
- <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.stopBackground()" title="Background listening OFF">BG OFF</button>
+ <button class="mic" onclick="if(window.HMNativeVoice){voiceEnabled=false;HMNativeVoice.startBackground();setVoiceStatus('BACKGROUND LISTENING')}" title="Background listening ON">BG ON</button>
+ <button class="mic" onclick="if(window.HMNativeVoice){HMNativeVoice.stopBackground();voiceEnabled=true;setTimeout(startRecognition,800)}" title="Background listening OFF">BG OFF</button>
  <button class="mic" onclick="window.HMNativeVoice&&HMNativeVoice.openSetup()" title="Permissions">SETUP</button>
  <button class="mic" id="camBtn" onclick="hmCameraToggle()" title="Camera comedy mode">📷</button>
 </div>
@@ -1331,6 +1331,7 @@ function hmNativeVoiceReady(){
 }
 function hmNativeVoiceError(error){
  const msg=String(error||'voice-error');
+ if(msg==='6'||msg==='7'||msg==='8'){ setVoiceStatus('LISTENING...'); return; }
  setVoiceStatus('MIC ERROR: '+msg);
  if(msg==='not-allowed'||msg==='9') voiceEnabled=false;
 }
@@ -1391,7 +1392,7 @@ async function hmCameraToggle(){
  if(hmCamStream){ hmCameraStop(); return; }
  try{
   hmCamStream=await navigator.mediaDevices.getUserMedia({
-   video:{facingMode:hmCamFacing,width:{ideal:480},height:{ideal:360}},audio:false
+   video:{facingMode:hmCamFacing,width:{ideal:1280},height:{ideal:720}},audio:false
   });
  }catch(e){
   document.getElementById('response').textContent=
@@ -1424,35 +1425,39 @@ async function hmCameraFlip(){
 
 async function hmCameraLook(){
  if(!hmCamStream||hmCamBusy||speaking) return;
+ // frame limit counts only automatic looks
  if(document.visibilityState!=='visible'){ hmCameraStop(); return; }
- if(hmCamFrames>=HM_CAM_MAX_FRAMES){
+ if(!hmCamUserText&&hmCamFrames>=HM_CAM_MAX_FRAMES){
   hmCameraStop();
   document.getElementById('response').textContent='Camera mode auto-stop ho gaya. Dobara chalane ke liye 📷 dabao.';
   return;
  }
  const v=document.getElementById('hmCamVideo');
  if(!v.videoWidth){ setTimeout(hmCameraLook,1000); return; }
- document.getElementById('response').textContent='Dekh raha hoon...';
  hmCamBusy=true;
+ const said=hmCamUserText; hmCamUserText='';
  try{
   const c=document.createElement('canvas');
-  const scale=Math.min(1,480/v.videoWidth);
+  const scale=Math.min(1,1280/v.videoWidth);
   c.width=Math.round(v.videoWidth*scale);
   c.height=Math.round(v.videoHeight*scale);
   c.getContext('2d').drawImage(v,0,0,c.width,c.height);
-  const b64=c.toDataURL('image/jpeg',0.6).split(',')[1];
+  const b64=c.toDataURL('image/jpeg',0.7).split(',')[1];
   hmCamFrames++;
   const res=await fetch('http://127.0.0.1:8081/camera/frame',{
    method:'POST',
    headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({image:b64,mime:'image/jpeg',last_reply:hmCamLastReply,user_text:hmCamUserText})
+   body:JSON.stringify({image:b64,mime:'image/jpeg',last_reply:hmCamLastReply,user_text:said})
   });
-  hmCamUserText='';
   const data=await res.json();
-  if(data&&data.reply){
-   hmCamLastReply=String(data.reply);
-   document.getElementById('response').textContent=hmCamLastReply;
-   speak(hmCamLastReply); // errors are spoken too
+  if(data&&data.type==='action'&&said){ document.getElementById('cmd').value=said; window.hmCamNext(); }
+  else if(data&&data.reply){
+   const r=String(data.reply);
+   hmCamLastReply=(hmCamLastReply+(said?'\nUser: '+said:'')+'\nHM AI: '+r).slice(-1500);
+   if(said&&window.hmLog)window.hmLog('Aap',said);
+   document.getElementById('response').textContent=r;
+   speak(r); // errors are spoken too
+   if(data.photo&&window.hmShow)window.hmShow(String(data.photo),'photo');
    if(!data.success) hmCameraStop();
   }
  }catch(e){
@@ -1460,6 +1465,7 @@ async function hmCameraLook(){
   speak('Camera AI se connection nahi ho paya.'); hmCameraStop();
  }finally{
   hmCamBusy=false;
+  if(hmCamUserText)setTimeout(hmCameraLook,800);
  }
 }
 
@@ -1836,6 +1842,7 @@ body{background:radial-gradient(ellipse at 50% 18%,#06351f 0,#01140c 40%,#000503
  function run(k,v,a,b){window.HMNativeVoice.quick(k,v||'',a||0,b||0);}
  const enc=encodeURIComponent;
  const rules=[
+  [/(your name|(tumhara|aapka|tera|apna) (naam|name)|(तुम्हारा|आपका|तेरा|अपना) (नाम|नेम))/i,()=>'Mera naam HM AI hai'],
   [/^(open camera|camera (kholo|khol do))$/i,()=>{run('camera');return 'Camera khol raha hoon';}],
   [/^(?:call|dial) ([+0-9 ]{3,15})$/i,m=>{run('dial',m[1]);return 'Number dial screen par hai, call aap dabaiye';}],
   [/^alarm (\d{1,2})[: ](\d{2})$/i,m=>{if(+m[1]>23||+m[2]>59)return 'Time sahi likhiye, jaise alarm 06:30';run('alarm','',+m[1],+m[2]);return 'Alarm ki request bhej di';}],
@@ -1867,9 +1874,10 @@ body{background:radial-gradient(ellipse at 50% 18%,#06351f 0,#01140c 40%,#000503
 <script>/* HM_CAMERA_CHAT_V1: while the camera is on, plain talk goes to the camera chat */
 (function(){
  const next=window.send, box=document.getElementById('cmd');
+ window.hmCamNext=()=>next();
  window.send=function(){
   const v=box.value.trim();
-  if(hmCamStream && v && !/(message|msg|whatsapp|instagram|call|open|kholo|alarm|timer|youtube|google|volume|note|lab)/i.test(v)){
+  if(hmCamStream && v){
    box.value=''; hmCamUserText=v; clearInterval(hmCamTimer); hmCamTimer=setInterval(hmCameraLook,30000);
    speaking=false; hmCameraLook(); return;
   }
